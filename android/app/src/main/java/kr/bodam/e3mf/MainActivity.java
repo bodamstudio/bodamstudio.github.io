@@ -21,6 +21,10 @@ import android.webkit.WebView;
 import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import android.view.WindowManager;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewClientCompat;
 
@@ -55,6 +59,7 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         setContentView(web);
+        immersive();
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -258,9 +263,29 @@ public class MainActivity extends Activity {
 
     private boolean waitingInstallPermission = false;
 
+    // 몰입 전체화면: 위 상태바·아래 내비게이션바 숨김 (가장자리에서 밀면 잠깐 나타났다 다시 숨음)
+    private void immersive() {
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
+        WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        c.hide(WindowInsetsCompat.Type.systemBars());
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) immersive();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        immersive();
         if (waitingInstallPermission && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
             waitingInstallPermission = false;
             installApk();
