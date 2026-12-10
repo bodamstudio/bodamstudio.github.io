@@ -425,16 +425,16 @@ export function makeTess(libtess) {
 
 // ---- OBJ 읽기 (다각형은 부채꼴로 삼각형화) ----
 export function parseOBJ(text) {
-  const pos = [], idx = [];
+  const pos = [], idx = [], col = []; let hasCol = false;
   for (const line of text.split(/\r?\n/)) {
-    if (line.startsWith('v ')) { const p = line.trim().split(/\s+/); pos.push(+p[1], +p[2], +p[3]); }
+    if (line.startsWith('v ')) { const p = line.trim().split(/\s+/); pos.push(+p[1], +p[2], +p[3]); if (p.length >= 7) { hasCol = true; let r = +p[4], g = +p[5], b = +p[6]; if (r > 1 || g > 1 || b > 1) { r /= 255; g /= 255; b /= 255; } col.push(r, g, b); } else col.push(1, 1, 1); }
     else if (line.startsWith('f ')) {
       const n = pos.length / 3;
       const f = line.trim().split(/\s+/).slice(1).map(s => { const i = parseInt(s, 10); return i < 0 ? n + i : i - 1; }).filter(i => i >= 0 && i < n);
       for (let k = 1; k + 1 < f.length; k++) if (f[0] !== f[k] && f[k] !== f[k + 1] && f[0] !== f[k + 1]) idx.push(f[0], f[k], f[k + 1]);
     }
   }
-  return { pos, idx };
+  return hasCol ? { pos, idx, vcol: col } : { pos, idx };
 }
 
 // 같은 세 점을 쓰는 겹친 삼각형 정리 (반대 방향 쌍은 둘 다 제거, 같은 방향 중복은 하나만)
@@ -465,4 +465,62 @@ export function badEdges(idx, nv) {
   }
   let bad = 0; for (const v of m.values()) if (v !== 2) bad++;
   return bad + openEdges(idx, nv);
+}
+
+// ---- 색: sRGB(0~255) → Lab ----
+export function rgbLab(r, g, b) {
+  const f = c => { c /= 255; return c > 0.04045 ? Math.pow((c + 0.055) / 1.055, 2.4) : c / 12.92; };
+  const R = f(r), G = f(g), B = f(b);
+  const X = (R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047, Y = R * 0.2126 + G * 0.7152 + B * 0.0722, Z = (R * 0.0193 + G * 0.1192 + B * 0.9505) / 1.08883;
+  const t = v => v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116;
+  return [116 * t(Y) - 16, 500 * (t(X) - t(Y)), 200 * (t(Y) - t(Z))];
+}
+// ---- 가중 k-평균 (k-means++ 시작) ----
+export function kmeans(pts, w, k, dim, iters, seed) {
+  const n = pts.length / dim; k = Math.max(1, Math.min(k, n));
+  let rnd = seed || 12345; const rand = () => ((rnd = (rnd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const C = new Float64Array(k * dim), d2 = new Float64Array(n).fill(Infinity);
+  let tw = 0; for (let i = 0; i < n; i++) tw += w[i];
+  let pick = 0, acc = 0, r0 = rand() * tw; for (let i = 0; i < n; i++) { acc += w[i]; if (acc >= r0) { pick = i; break; } }
+  for (let c = 0; c < k; c++) {
+    if (c > 0) { let s = 0; for (let i = 0; i < n; i++) s += d2[i] * w[i]; let r = rand() * s; pick = n - 1; for (let i = 0; i < n; i++) { r -= d2[i] * w[i]; if (r <= 0) { pick = i; break; } } }
+    for (let j = 0; j < dim; j++) C[c * dim + j] = pts[pick * dim + j];
+    for (let i = 0; i < n; i++) { let d = 0; for (let j = 0; j < dim; j++) { const e = pts[i * dim + j] - C[c * dim + j]; d += e * e; } if (d < d2[i]) d2[i] = d; }
+  }
+  const lab = new Int32Array(n);
+  for (let it = 0; it < (iters || 20); it++) {
+    const S = new Float64Array(k * dim), W = new Float64Array(k); let moved = 0;
+    for (let i = 0; i < n; i++) {
+      let best = 0, bd = Infinity;
+      for (let c = 0; c < k; c++) { let d = 0; for (let j = 0; j < dim; j++) { const e = pts[i * dim + j] - C[c * dim + j]; d += e * e; } if (d < bd) { bd = d; best = c; } }
+      if (lab[i] !== best) { lab[i] = best; moved++; }
+      W[best] += w[i]; for (let j = 0; j < dim; j++) S[best * dim + j] += pts[i * dim + j] * w[i];
+    }
+    for (let c = 0; c < k; c++) if (W[c] > 0) for (let j = 0; j < dim; j++) C[c * dim + j] = S[c * dim + j] / W[c];
+    if (!moved && it) break;
+  }
+  return { centers: C, labels: lab, k };
+}
+export function nearestCenter(C, k, dim, p, o) {
+  let best = 0, bd = Infinity;
+  for (let c = 0; c < k; c++) { let d = 0; for (let j = 0; j < dim; j++) { const e = p[o + j] - C[c * dim + j]; d += e * e; } if (d < bd) { bd = d; best = c; } }
+  return best;
+}
+// ---- 작은 얼룩 정리: 이웃 다수결 (바뀐 삼각형만) ----
+export function despeckle(labels, adj, mask, passes) {
+  const nt = labels.length;
+  for (let p = 0; p < (passes || 2); p++) {
+    const out = labels.slice(); let ch = 0;
+    for (let t = 0; t < nt; t++) {
+      if (mask && !mask[t]) continue;
+      const a = adj[t * 3], b = adj[t * 3 + 1], c = adj[t * 3 + 2], L = labels[t];
+      const la = a >= 0 ? labels[a] : -9, lb = b >= 0 ? labels[b] : -9, lc = c >= 0 ? labels[c] : -9;
+      let nl = L;
+      if (la === lb && la !== L && la !== -9) nl = la; else if (la === lc && la !== L && la !== -9) nl = la; else if (lb === lc && lb !== L && lb !== -9) nl = lb;
+      if (nl !== L) { out[t] = nl; ch++; }
+    }
+    labels.set(out);
+    if (!ch) break;
+  }
+  return labels;
 }

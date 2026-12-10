@@ -125,7 +125,8 @@ async function openFile(f) {
   const nm = f.name || 'model', low = nm.toLowerCase();
   try {
     if (low.endsWith('.stl')) { busy(1, 'STL 읽는 중…', 0.2); await frame(); const r = parseSTL(await f.arrayBuffer()); if (!r.idx.length) throw new Error('STL에서 삼각형을 찾지 못했어요'); return openMeshAsProject(r, nm.replace(/\.stl$/i, '')); }
-    if (low.endsWith('.obj')) { busy(1, 'OBJ 읽는 중…', 0.2); await frame(); const r = parseOBJ(await f.text()); if (!r.idx.length) throw new Error('OBJ에서 면을 찾지 못했어요'); return openMeshAsProject(r, nm.replace(/\.obj$/i, '')); }
+    if (low.endsWith('.glb') || low.endsWith('.gltf')) { const g = await openGLB(f); return openColored(nm.replace(/\.(glb|gltf)$/i, ''), g.soup, g.col, 'y'); }
+    if (low.endsWith('.obj')) { busy(1, 'OBJ 읽는 중…', 0.2); await frame(); const r = parseOBJ(await f.text()); if (!r.idx.length) throw new Error('OBJ에서 면을 찾지 못했어요'); if (r.vcol) { const g = objToSoup(r); busy(0); return openColored(nm.replace(/\.obj$/i, ''), g.soup, g.col, 'y'); } return openMeshAsProject(r, nm.replace(/\.obj$/i, '')); }
     if (!/\.(3mf|zip)$/i.test(low)) { const head = new Uint8Array(await f.slice(0, 4).arrayBuffer()); if (!(head[0] === 0x50 && head[1] === 0x4b)) { toast('3MF, STL, OBJ 파일만 열 수 있어요', 3500); return; } }
     if (low.endsWith('.gcode.3mf')) { toast('슬라이스된 .gcode.3mf 는 편집할 수 없어요. 프로젝트 3MF를 열어 주세요.', 4000); return; }
     await loadZip(f, nm.replace(/\.zip$/i, ''));
@@ -139,7 +140,7 @@ function centerMesh(r) {
   const v = []; for (let i = 0; i < r.pos.length; i += 3) v.push(r.pos[i] - c[0], r.pos[i + 1] - c[1], r.pos[i + 2] - c[2]);
   return { v, f: Array.from(r.idx), w: mx[0] - mn[0], h: mx[1] - mn[1] };
 }
-async function openMeshAsProject(r, name) {
+async function openMeshAsProject(r, name, extra) {
   busy(1, '프로젝트 만드는 중…', 0.4); await frame();
   const m = centerMesh(r);
   if (m.w > 250 || m.h > 250) toast('판(256mm)보다 커요. 모양 수정 탭에서 크기를 줄이세요.', 4000);
@@ -147,9 +148,17 @@ async function openMeshAsProject(r, name) {
   data.template.wall_generator = 'arachne';
   const d = data.template.different_settings_to_system; if (Array.isArray(d)) d[0] = (d[0] ? d[0] + ';' : '') + 'wall_generator';
   const res = { parts: [{ name, extruder: 1, mesh: { v: m.v, f: m.f } }], width: Math.min(m.w, 240), height: Math.min(m.h, 180) };
-  const pj = BP.project(JSZip, [{ name, res }], { data, quality: '0.12', ironing: false, slots: [{ line: 'Basic', hex: '#FFFFFF' }, { line: 'Basic', hex: '#000000' }], title: name });
+  let slots = [{ line: 'Basic', hex: '#FFFFFF' }, { line: 'Basic', hex: '#000000' }];
+  if (extra && extra.slots && extra.slots.length) { slots = extra.slots.map(s => ({ line: s.line === 'PLA Matte' ? 'Matte' : 'Basic', hex: s.hex })); while (slots.length < 2) slots.push({ line: 'Basic', hex: '#000000' }); }
+  const pj = BP.project(JSZip, [{ name, res }], { data, quality: '0.12', ironing: false, slots, title: name });
   const blob = await pj.zip.generateAsync({ type: 'blob' });
   await loadZip(blob, name, true);
+  if (extra && extra.paint && S.meshes[0] && S.meshes[0].paint.length === extra.paint.length) {
+    const M = S.meshes[0]; M.paint.set(extra.paint); M.dirty = true;
+    extra.slots.forEach((s, i) => { const p = S.pal[i]; if (!p) return; p.hex = s.hex.toUpperCase(); p.line = s.line; const ft = FILBY[s.line]; if (ft) { p.type = (ft.info || {}).filament_type || p.type; p.id = ft.p || p.id; } });
+    S.palChanged = true; linByte.clear(); recolor(M); renderSlots(); renderFil(); renderInfo(); bump();
+    toast('필라멘트 ' + extra.slots.length + '색으로 칠해진 프로젝트로 열었어요. 붓·스포이드로 다듬어 보세요', 3800);
+  }
 }
 function samplePebble() {
   // 정이십면체를 쪼갠 매끈한 조약돌 (연습용)
@@ -337,7 +346,7 @@ function updateCur() {
 $('curSw').onclick = () => openPick(0, 'use');
 
 // ---------------- 탭 ----------------
-const PANES = { paint: '색칠', shape: '모양 수정', carve: '새기기·구멍', fil: '필라멘트', cloud: '클라우드', info: '정보' };
+const PANES = { paint: '색칠', shape: '모양 수정', carve: '새기기·구멍', auto: '자동 칠하기', fil: '필라멘트', cloud: '클라우드', info: '정보' };
 let curTab = null;
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => (curTab === b.dataset.tab && !$('panel').hidden) ? closePanel() : showTab(b.dataset.tab));
 function showTab(t) {
@@ -346,6 +355,7 @@ function showTab(t) {
   Object.keys(PANES).forEach(k => $('p-' + k).hidden = k !== t);
   cutPlane.visible = t === 'shape' && !!S.sel; if (cutPlane.visible) updateCutPlane();
   if (t === 'carve') carveShow(); else carveHide();
+  if (t === 'auto') apShow(); else apHide();
   if (t === 'shape') renderMergeSel();
   if (t === 'cloud') { cloudView(); if (me) cloudList(); }
   need = true;
@@ -353,7 +363,7 @@ function showTab(t) {
 function closePanel() {
   $('panel').hidden = true; document.body.classList.remove('panelOpen'); curTab = null;
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.remove('on'));
-  cutPlane.visible = false; carveHide(); need = true;
+  cutPlane.visible = false; carveHide(); apHide(); need = true;
 }
 $('panelX').onclick = closePanel;
 addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('setModal').hidden) $('setModal').hidden = true; else closePanel(); } });
@@ -1370,6 +1380,370 @@ $('bSimp').onclick = async () => {
 
 
 
+// ================= 자동 칠하기 =================
+const AP = { mode: 'photo', img: null, data: null, iw: 0, ih: 0, O: { x: 0, y: 0, w: 300, rot: 0, op: 55 }, base: 300, k: 4, det: 48, ref: null };
+try { AP.k = +localStorage.getItem('bodam-ap-k') || 4; } catch (e) {}
+const ovl = $('ovl'), ovlImg = $('ovlImg');
+seg('segAP', () => AP.mode, v => { AP.mode = v; $('apPhoto').hidden = v !== 'photo'; $('apTex').hidden = v !== 'tex'; $('apAI').hidden = v !== 'ai'; apShow(); });
+function apShow() { ovl.hidden = !(curTab === 'auto' && AP.mode === 'photo' && AP.img); applyOvl(); aiStateUI(); }
+function apHide() { ovl.hidden = true; $('cApMove').checked = false; ovl.classList.remove('move'); }
+function applyOvl() {
+  if (!AP.img) return; const O = AP.O, h = O.w * AP.ih / AP.iw;
+  ovl.style.width = O.w + 'px'; ovl.style.left = (O.x - O.w / 2) + 'px'; ovl.style.top = (O.y - h / 2) + 'px';
+  ovl.style.transform = 'rotate(' + O.rot + 'deg)'; ovl.style.opacity = O.op / 100;
+}
+const showOp = bindNum('nApOp', 'rApOp', () => AP.O.op, v => { AP.O.op = Math.min(90, Math.max(10, v)); applyOvl(); });
+const showSc = bindNum('nApSc', 'rApSc', () => Math.round(AP.O.w / AP.base * 100), v => { AP.O.w = AP.base * Math.max(5, v) / 100; applyOvl(); });
+const showRot = bindNum('nApRot', 'rApRot', () => AP.O.rot, v => { AP.O.rot = v; applyOvl(); });
+bindNum('nApK', 'rApK', () => AP.k, v => { AP.k = Math.min(8, Math.max(1, Math.round(v))); try { localStorage.setItem('bodam-ap-k', AP.k); } catch (e) {} });
+$('cApMove').onchange = e => ovl.classList.toggle('move', e.target.checked);
+$('bApImg').onclick = () => $('apImgIn').click();
+$('bApClear').onclick = () => { AP.img = null; AP.data = null; ovl.hidden = true; $('bApGo').disabled = true; $('bApClear').disabled = true; };
+function loadImg(file) { return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('이미지를 읽지 못했어요')); im.src = URL.createObjectURL(file); }); }
+function imgData(im, max) {
+  const sc = Math.min(1, max / Math.max(im.naturalWidth || im.width, im.naturalHeight || im.height));
+  const w = Math.max(1, Math.round((im.naturalWidth || im.width) * sc)), h = Math.max(1, Math.round((im.naturalHeight || im.height) * sc));
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(im, 0, 0, w, h);
+  return { w, h, d: x.getImageData(0, 0, w, h).data, canvas: c };
+}
+$('apImgIn').onchange = async () => {
+  const f = $('apImgIn').files[0]; $('apImgIn').value = ''; if (!f) return;
+  try {
+    const im = await loadImg(f); AP.img = im; const D = imgData(im, 1600); AP.data = D; AP.iw = D.w; AP.ih = D.h;
+    ovlImg.src = im.src;
+    const r = view.getBoundingClientRect(), fit = Math.min(r.width * 0.7, r.height * 0.7 * AP.iw / AP.ih);
+    AP.base = fit; AP.O = { x: r.width / 2, y: r.height / 2, w: fit, rot: 0, op: 55 };
+    showOp(); showSc(); showRot(); $('bApGo').disabled = !S.meshes.length; $('bApClear').disabled = false;
+    $('cApMove').checked = true; ovl.classList.add('move'); apShow();
+    toast('사진을 모델 위에 겹쳤어요. 사진을 옮기거나 모델을 돌려 모양을 맞추세요', 3200);
+  } catch (e) { toast(e.message, 3000); }
+};
+// 사진 옮기기·크기·회전 (손가락·마우스)
+{
+  const pts = new Map(); let st = null;
+  const snap = () => { const a = [...pts.values()]; if (a.length >= 2) { const [p, q] = a; return { d: Math.hypot(q.x - p.x, q.y - p.y), ang: Math.atan2(q.y - p.y, q.x - p.x), cx: (p.x + q.x) / 2, cy: (p.y + q.y) / 2 }; } return a.length ? { cx: a[0].x, cy: a[0].y } : null; };
+  ovl.addEventListener('pointerdown', e => { if (!ovl.classList.contains('move')) return; e.preventDefault(); e.stopPropagation(); ovl.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); st = { s: snap(), O: { ...AP.O } }; });
+  ovl.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return; e.stopPropagation(); pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const n = snap(); if (!n || !st) return;
+    AP.O.x = st.O.x + (n.cx - st.s.cx); AP.O.y = st.O.y + (n.cy - st.s.cy);
+    if (n.d && st.s.d) { AP.O.w = Math.max(20, st.O.w * n.d / st.s.d); AP.O.rot = st.O.rot + (n.ang - st.s.ang) * 180 / Math.PI; }
+    applyOvl(); showSc(); showRot();
+  });
+  const end = e => { pts.delete(e.pointerId); st = pts.size ? { s: snap(), O: { ...AP.O } } : null; };
+  ovl.addEventListener('pointerup', end); ovl.addEventListener('pointercancel', end);
+  ovl.addEventListener('wheel', e => { if (!ovl.classList.contains('move')) return; e.preventDefault(); AP.O.w = Math.max(20, AP.O.w * (e.deltaY < 0 ? 1.06 : 0.94)); applyOvl(); showSc(); }, { passive: false });
+}
+// ---- 보이는 면 찾기: 삼각형 번호를 색으로 그려 읽기 ----
+const idMat = new THREE.ShaderMaterial({
+  uniforms: { uBase: { value: 0 } }, toneMapped: false,
+  vertexShader: 'attribute float tid; uniform float uBase; varying float vId; void main(){ vId = tid + uBase + 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'precision highp float; varying float vId; void main(){ float id = floor(vId + 0.5); float r = mod(id, 256.0); float g = mod(floor(id / 256.0), 256.0); float b = floor(id / 65536.0); gl_FragColor = vec4(r / 255.0, g / 255.0, b / 255.0, 1.0); }'
+});
+function ensureTid(M) {
+  if (M.geo.attributes.tid) return;
+  const n = M.idx.length / 3, a = new Float32Array(n * 3); for (let t = 0; t < n; t++) a[t * 3] = a[t * 3 + 1] = a[t * 3 + 2] = t;
+  M.geo.setAttribute('tid', new THREE.BufferAttribute(a, 1));
+}
+function renderIds(maxW, cam, only) {
+  const r = view.getBoundingClientRect(), W = Math.min(maxW || 2048, Math.round(r.width * Math.min(devicePixelRatio || 1, 2))), H = Math.max(1, Math.round(W * r.height / r.width));
+  const rt = new THREE.WebGLRenderTarget(W, H), sc = new THREE.Scene(), map = [], mats = []; let base = 0;
+  for (const M of S.meshes) {
+    if (M.subtype && M.subtype !== 'normal_part') continue;
+    if (only && M !== only) continue;
+    ensureTid(M); const m = idMat.clone(); m.uniforms.uBase.value = base; mats.push(m);
+    for (const o of M.objs) { const x = new THREE.Mesh(M.geo, m); x.matrixAutoUpdate = false; x.matrix.copy(o.matrix); x.matrixWorldNeedsUpdate = true; sc.add(x); }
+    map.push({ M, base }); base += M.idx.length / 3;
+  }
+  const prevBg = scene.background; renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(sc, cam || camera);
+  const buf = new Uint8Array(W * H * 4); renderer.readRenderTargetPixels(rt, 0, 0, W, H, buf);
+  renderer.setRenderTarget(null); renderer.setClearColor(0x000000, 1); scene.background = prevBg; rt.dispose(); mats.forEach(m => m.dispose()); need = true;
+  const ids = new Int32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = ((H - 1 - y) * W + x) * 4; ids[y * W + x] = buf[i] + buf[i + 1] * 256 + buf[i + 2] * 65536 - 1; }
+  const whose = id => { let lo = 0, hi = map.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (map[m].base <= id) lo = m; else hi = m - 1; } return map[lo]; };
+  return { W, H, ids, map, whose, rect: r, total: base };
+}
+// ---- 필라멘트 맞추기 ----
+function nearestFilament(L, line) {
+  let best = null, bd = Infinity;
+  const pool = line === 'any' ? FIL.filter(t => t.p) : [FILBY[line] || FILBY['PLA Basic']];
+  for (const t of pool) {
+    const pen = line !== 'any' ? 0 : /^PLA (Basic|Matte)$/.test(t.t) ? 0 : /^PLA/.test(t.t) ? 2 : 5;
+    for (const c of t.colors) { if (c.h.length > 1) continue; const q = lab(c.h[0]), d = Math.hypot(L[0] - q[0], L[1] - q[1], L[2] - q[2]) + pen; if (d < bd) { bd = d; best = { hex: c.h[0], line: t.t, name: c.n, d }; } }
+  }
+  return best;
+}
+function nearestSlot(L) { let best = 1, bd = Infinity; S.pal.forEach((p, i) => { const q = lab(p.hex), d = Math.hypot(L[0] - q[0], L[1] - q[1], L[2] - q[2]); if (d < bd) { bd = d; best = i + 1; } }); return best; }
+function slotFor(hex, line) {
+  hex = hex.toUpperCase(); const want = line && FILBY[line] ? FILBY[line].p : null;
+  const i = S.pal.findIndex(p => p.hex === hex && (!want || p.line === line || p.id === want));
+  if (i >= 0) return i + 1;
+  if (S.pal.length >= 16) return nearestSlot(lab(hex));
+  const ft = line && FILBY[line] ? FILBY[line] : null, srcP = [...S.pal].reverse().find(p => /^PLA/i.test(p.type)) || S.pal[0] || {};
+  S.pal.push({ hex, type: ft ? (ft.info || {}).filament_type || 'PLA' : srcP.type || 'PLA', id: ft ? ft.p : srcP.id || '', line: ft ? line : null, added: true });
+  S.palChanged = true; linByte.clear(); bump(); return S.pal.length;
+}
+const hexOf = (r, g, b) => '#' + [r, g, b].map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('').toUpperCase();
+// 삼각형별 평균 색(rgb, 가중치) → 필라멘트 슬롯 배정
+function clusterColors(rgb, w, k, line) {
+  const n = w.length, cand = []; for (let i = 0; i < n; i++) if (w[i] > 0) cand.push(i);
+  const step = Math.max(1, Math.floor(cand.length / 40000)), samp = cand.filter((_, j) => j % step === 0);
+  const P = new Float64Array(samp.length * 3), Wt = new Float64Array(samp.length);
+  samp.forEach((i, j) => { const L = rgbLab(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]); P[j * 3] = L[0]; P[j * 3 + 1] = L[1]; P[j * 3 + 2] = L[2]; Wt[j] = w[i]; });
+  const km = kmeans(P, Wt, k, 3, 25);
+  const labels = new Int32Array(n).fill(-1), tmp = new Float64Array(3), sum = new Float64Array(km.k * 4);
+  for (const i of cand) { const L = rgbLab(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]); tmp[0] = L[0]; tmp[1] = L[1]; tmp[2] = L[2]; const c = nearestCenter(km.centers, km.k, 3, tmp, 0); labels[i] = c; sum[c * 4] += rgb[i * 3] * w[i]; sum[c * 4 + 1] += rgb[i * 3 + 1] * w[i]; sum[c * 4 + 2] += rgb[i * 3 + 2] * w[i]; sum[c * 4 + 3] += w[i]; }
+  // 경계에서 섞인 색이 대표색을 흐리지 않게, 중심에 가까운 절반만 다시 평균
+  { const dist = new Float64Array(n), per = Array.from({ length: km.k }, () => []);
+    for (const i of cand) { const c = labels[i], L = rgbLab(rgb[i * 3], rgb[i * 3 + 1], rgb[i * 3 + 2]); dist[i] = Math.hypot(L[0] - km.centers[c * 3], L[1] - km.centers[c * 3 + 1], L[2] - km.centers[c * 3 + 2]); per[c].push(i); }
+    for (let c = 0; c < km.k; c++) { const a = per[c]; if (a.length < 4) continue; const ds = a.map(i => dist[i]).sort((x, y) => x - y), cut = ds[Math.floor(ds.length / 2)];
+      let r = 0, g = 0, b = 0, ww = 0; for (const i of a) if (dist[i] <= cut) { r += rgb[i * 3] * w[i]; g += rgb[i * 3 + 1] * w[i]; b += rgb[i * 3 + 2] * w[i]; ww += w[i]; }
+      if (ww) { const tot = sum[c * 4 + 3]; sum[c * 4] = r / ww * tot; sum[c * 4 + 1] = g / ww * tot; sum[c * 4 + 2] = b / ww * tot; } } }
+  const groups = [];
+  for (let c = 0; c < km.k; c++) {
+    if (!sum[c * 4 + 3]) { groups.push(null); continue; }
+    const r = sum[c * 4] / sum[c * 4 + 3], g = sum[c * 4 + 1] / sum[c * 4 + 3], b = sum[c * 4 + 2] / sum[c * 4 + 3], L = rgbLab(r, g, b);
+    groups.push(line === 'slots' ? { slot: nearestSlot(L), src: hexOf(r, g, b), weight: sum[c * 4 + 3] } : Object.assign({ src: hexOf(r, g, b), weight: sum[c * 4 + 3] }, nearestFilament(L, line)));
+  }
+  return { labels, groups };
+}
+// ---- 1) 사진 비추기 ----
+$('bApGo').onclick = async () => {
+  if (!AP.data || !S.meshes.length) return;
+  busy(1, '사진 색 읽는 중…', 0.2); await frame();
+  try {
+    const R = renderIds(2048), D = AP.data, O = AP.O, h = O.w * AP.ih / AP.iw, cs = Math.cos(-O.rot * Math.PI / 180), sn = Math.sin(-O.rot * Math.PI / 180);
+    // 배경색: 네 모서리
+    let bg = null;
+    if ($('cApBg').checked) {
+      const acc = [0, 0, 0], q = Math.max(2, Math.round(Math.min(D.w, D.h) * 0.04)); let n = 0;
+      for (const [x0, y0] of [[0, 0], [D.w - q, 0], [0, D.h - q], [D.w - q, D.h - q]]) for (let y = y0; y < y0 + q; y++) for (let x = x0; x < x0 + q; x++) { const i = (y * D.w + x) * 4; if (D.d[i + 3] < 128) continue; acc[0] += D.d[i]; acc[1] += D.d[i + 1]; acc[2] += D.d[i + 2]; n++; }
+      if (n) bg = rgbLab(acc[0] / n, acc[1] / n, acc[2] / n);
+    }
+    const tot = R.total, rgb = new Float32Array(tot * 3), w = new Float32Array(tot), sx = R.rect.width / R.W, sy = R.rect.height / R.H;
+    let hit = 0;
+    for (let y = 0; y < R.H; y++) for (let x = 0; x < R.W; x++) {
+      const id = R.ids[y * R.W + x]; if (id < 0) continue;
+      const dx = (x + 0.5) * sx - O.x, dy = (y + 0.5) * sy - O.y, ux = dx * cs - dy * sn, uy = dx * sn + dy * cs;
+      const u = (ux / O.w + 0.5) * D.w, v = (uy / h + 0.5) * D.h; if (u < 0 || v < 0 || u >= D.w || v >= D.h) continue;
+      const i = ((v | 0) * D.w + (u | 0)) * 4; if (D.d[i + 3] < 128) continue;
+      const r = D.d[i], g = D.d[i + 1], b = D.d[i + 2];
+      if (bg) { const L = rgbLab(r, g, b); if (Math.hypot(L[0] - bg[0], L[1] - bg[1], L[2] - bg[2]) < 10) continue; }
+      rgb[id * 3] += r; rgb[id * 3 + 1] += g; rgb[id * 3 + 2] += b; w[id]++; hit++;
+    }
+    for (let i = 0; i < tot; i++) if (w[i]) { rgb[i * 3] /= w[i]; rgb[i * 3 + 1] /= w[i]; rgb[i * 3 + 2] /= w[i]; }
+    if ($('cApEmpty').checked) for (const { M, base } of R.map) for (let t = 0; t < M.paint.length; t++) if (M.paint[t]) w[base + t] = 0;
+    if (!hit) { busy(0); return toast('사진과 겹친 모델 면이 없어요. 사진을 모델 위로 옮겨 주세요', 3500); }
+    busy(1, '색 줄이는 중…', 0.6); await frame();
+    const line = $('apLine').value, C2 = clusterColors(rgb, w, AP.k, line);
+    const slotOf = C2.groups.map(g => g ? (g.slot || slotFor(g.hex, g.line)) : 0);
+    let painted = 0;
+    for (const { M, base } of R.map) {
+      const nt = M.idx.length / 3, mask = new Uint8Array(nt), labels = Int32Array.from(M.paint); let any = false;
+      for (let t = 0; t < nt; t++) { const c = C2.labels[base + t]; if (c >= 0 && w[base + t] > 0) { labels[t] = slotOf[c]; mask[t] = 1; any = true; } }
+      if (!any) continue;
+      if ($('cApClean').checked) despeckle(labels, ensureAdj(M), mask, 3);
+      const by = new Map(); for (let t = 0; t < nt; t++) if (mask[t]) { const s2 = labels[t]; if (!by.has(s2)) by.set(s2, []); by.get(s2).push(t); }
+      beginStroke(M); for (const [s2, list] of by) { paintTris(M, list, s2); painted += list.length; } endStroke('사진으로 칠하기');
+    }
+    busy(0); renderSlots(); renderFil(); renderInfo();
+    const names = C2.groups.filter(Boolean).map(g => g.slot ? g.slot + '번' : (g.name || g.hex)).filter((v, i, a) => a.indexOf(v) === i);
+    toast(painted.toLocaleString() + '개 면을 칠했어요 · ' + names.join(', '), 4000);
+  } catch (e) { busy(0); console.error(e); toast('칠하기 실패: ' + (e.message || e), 4000); }
+};
+// ---- 2) 색 있는 AI 모델 변환 ----
+let TX = null;
+$('bApTex').onclick = () => { fileIn.accept = '.glb,.gltf,.obj'; fileIn.click(); setTimeout(() => fileIn.accept = '', 1000); };
+async function openGLB(file) {
+  busy(1, 'AI 모델 읽는 중…', 0.2); await frame();
+  const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
+  const buf = await file.arrayBuffer();
+  const gltf = await new Promise((res, rej) => new GLTFLoader().parse(buf, '', res, e => rej(new Error('GLB를 읽지 못했어요: ' + (e && e.message || e)))));
+  gltf.scene.updateMatrixWorld(true);
+  const P = [], COL = [], texCache = new Map(), v = new THREE.Vector3(), cc = new THREE.Color();
+  const texOf = tex => {
+    if (!tex || !tex.image) return null; if (texCache.has(tex)) return texCache.get(tex);
+    const im = tex.image, w = im.width, h = im.height, c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+    const T = { w, h, d: x.getImageData(0, 0, w, h).data, flip: tex.flipY }; texCache.set(tex, T); return T;
+  };
+  // 재질 기본색은 선형 공간에서 곱함 (glTF 규칙)
+  const s2l = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }, l2s = v => 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+  const tint = (s, mc) => { if (mc.r > 0.999 && mc.g > 0.999 && mc.b > 0.999) return; const L = mc.clone().convertSRGBToLinear(); s[0] = l2s(s2l(s[0]) * L.r); s[1] = l2s(s2l(s[1]) * L.g); s[2] = l2s(s2l(s[2]) * L.b); };
+  const samp = (T, u, vv, out) => { u -= Math.floor(u); vv -= Math.floor(vv); const x = Math.min(T.w - 1, (u * T.w) | 0), y = Math.min(T.h - 1, ((T.flip ? 1 - vv : vv) * T.h) | 0), i = (y * T.w + x) * 4; out[0] += T.d[i]; out[1] += T.d[i + 1]; out[2] += T.d[i + 2]; };
+  gltf.scene.traverse(o => {
+    if (!o.isMesh || !o.geometry || !o.geometry.attributes.position) return;
+    const g = o.geometry, pa = g.attributes.position, uv = g.attributes.uv, ca = g.attributes.color, ix = g.index, mats = Array.isArray(o.material) ? o.material : [o.material];
+    const groups = g.groups && g.groups.length ? g.groups : [{ start: 0, count: ix ? ix.count : pa.count, materialIndex: 0 }];
+    for (const gr of groups) {
+      const mat = mats[gr.materialIndex || 0] || mats[0] || {}, T = texOf(mat.map), mc = mat.color ? mat.color.clone().convertLinearToSRGB() : new THREE.Color(1, 1, 1);
+      for (let k = gr.start; k + 2 < gr.start + gr.count; k += 3) {
+        const vi = [0, 1, 2].map(j => ix ? ix.getX(k + j) : k + j);
+        for (const i of vi) { v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld); P.push(v.x, v.y, v.z); }
+        const s = [0, 0, 0];
+        if (T && uv) { let us = 0, vs = 0; for (const i of vi) { samp(T, uv.getX(i), uv.getY(i), s); us += uv.getX(i); vs += uv.getY(i); } samp(T, us / 3, vs / 3, s); s[0] /= 4; s[1] /= 4; s[2] /= 4; tint(s, mc); }
+        else if (ca) { for (const i of vi) { cc.setRGB(ca.getX(i), ca.getY(i), ca.getZ(i)).convertLinearToSRGB(); s[0] += cc.r * 85; s[1] += cc.g * 85; s[2] += cc.b * 85; } tint(s, mc); }
+        else { s[0] = mc.r * 255; s[1] = mc.g * 255; s[2] = mc.b * 255; }
+        COL.push(s[0], s[1], s[2]);
+      }
+    }
+  });
+  if (!P.length) throw new Error('GLB 안에 모양이 없어요');
+  return { soup: P, col: COL };
+}
+function weldSoup(P, COL) {
+  let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9]; for (let i = 0; i < P.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], P[i + k]); mx[k] = Math.max(mx[k], P[i + k]); }
+  const q = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) * 1e-6 || 1e-6, map = new Map(), pos = [], idx = [], col = [];
+  const vid = i => { const k = Math.round(P[i] / q) + ',' + Math.round(P[i + 1] / q) + ',' + Math.round(P[i + 2] / q); let v = map.get(k); if (v === undefined) { v = pos.length / 3; map.set(k, v); pos.push(P[i], P[i + 1], P[i + 2]); } return v; };
+  for (let t = 0; t < P.length / 9; t++) { const a = vid(t * 9), b = vid(t * 9 + 3), c = vid(t * 9 + 6); if (a === b || b === c || a === c) continue; idx.push(a, b, c); col.push(COL[t * 3], COL[t * 3 + 1], COL[t * 3 + 2]); }
+  return { pos, idx, col };
+}
+function objToSoup(r) {
+  const P = [], COL = [];
+  for (let t = 0; t < r.idx.length; t += 3) { const s = [0, 0, 0]; for (let k = 0; k < 3; k++) { const v = r.idx[t + k]; P.push(r.pos[v * 3], r.pos[v * 3 + 1], r.pos[v * 3 + 2]); s[0] += r.vcol[v * 3] * 85; s[1] += r.vcol[v * 3 + 1] * 85; s[2] += r.vcol[v * 3 + 2] * 85; } COL.push(...s); }
+  return { soup: P, col: COL };
+}
+bindNum('nTexK', 'rTexK', () => AP.k, v => { AP.k = Math.min(8, Math.max(1, Math.round(v))); texPreview(); });
+$('texLine').onchange = () => texPreview();
+function texPreview() {
+  if (!TX) return; const W = TX.w;
+  TX.C = clusterColors(TX.col, W, AP.k, $('texLine').value);
+  const el = $('texPrev'); el.innerHTML = '';
+  TX.C.groups.filter(Boolean).sort((a, b) => b.weight - a.weight).forEach(g => { const i = document.createElement('i'); i.style.background = g.hex; i.title = g.line + ' · ' + g.name; el.append(i); });
+}
+async function openColored(name, soup, colors, defUp) {
+  busy(1, '모양 정리 중…', 0.5); await frame();
+  const r = weldSoup(soup, colors), nt = r.idx.length / 3;
+  TX = { name, r, col: Float32Array.from(r.col), w: new Float32Array(nt).fill(1) };
+  busy(0);
+  $('texInfo').textContent = name + ' · 삼각형 ' + nt.toLocaleString() + '개. 색을 몇 가지 필라멘트로 줄일지 정하면 Bambu Studio에서 바로 칠해진 프로젝트로 열려요.';
+  $('texUp').value = defUp || 'y'; $('texModal').hidden = false; texPreview();
+}
+$('texX').onclick = $('texCancel').onclick = () => { $('texModal').hidden = true; TX = null; };
+$('texGo').onclick = async () => {
+  if (!TX) return; $('texModal').hidden = true;
+  busy(1, '필라멘트 색으로 바꾸는 중…', 0.4); await frame();
+  try {
+    const { r } = TX, C2 = TX.C || clusterColors(TX.col, TX.w, AP.k, $('texLine').value), nt = r.idx.length / 3;
+    // 위쪽 방향·크기
+    let pos = r.pos.slice();
+    if ($('texUp').value === 'y') for (let i = 0; i < pos.length; i += 3) { const y = pos[i + 1], z = pos[i + 2]; pos[i + 1] = -z; pos[i + 2] = y; }
+    let z0 = Infinity, z1 = -Infinity; for (let i = 2; i < pos.length; i += 3) { z0 = Math.min(z0, pos[i]); z1 = Math.max(z1, pos[i]); }
+    const sc = (+$('texH').value || 60) / Math.max(1e-6, z1 - z0); for (let i = 0; i < pos.length; i++) pos[i] *= sc;
+    // 필라멘트 슬롯 (많이 쓰는 색부터)
+    const order = C2.groups.map((g, i) => [g, i]).filter(x => x[0]).sort((a, b) => b[0].weight - a[0].weight), slots = [], slotOf = new Array(C2.groups.length).fill(1);
+    for (const [g, i] of order) { let s2 = slots.findIndex(x => x.hex === g.hex && x.line === g.line); if (s2 < 0) { slots.push({ hex: g.hex, line: g.line }); s2 = slots.length - 1; } slotOf[i] = s2 + 1; }
+    let paint = new Int32Array(nt); for (let t = 0; t < nt; t++) paint[t] = slotOf[Math.max(0, C2.labels[t])];
+    if ($('cTexClean').checked) despeckle(paint, triAdjacency(r.idx, pos.length / 3), null, 3);
+    const nm = TX.name; TX = null;
+    await openMeshAsProject({ pos, idx: r.idx }, nm, { slots, paint: Uint8Array.from(paint) });
+  } catch (e) { busy(0); console.error(e); toast('변환 실패: ' + (e.message || e), 4000); }
+};
+// ---- 3) AI에게 말로 (Claude API) ----
+const aiKey = () => { try { return localStorage.getItem('bodam-ai-key') || ''; } catch (e) { return ''; } };
+const aiModel = () => { try { return localStorage.getItem('bodam-ai-model') || 'claude-sonnet-5-5'; } catch (e) { return 'claude-sonnet-5-5'; } };
+function aiStateUI() {
+  const k = aiKey(); $('aiState').textContent = k ? '연결됨 (' + k.slice(0, 10) + '…)' : '연결 안 됨';
+  $('apAINoKey').hidden = !!k; $('aiModel').value = aiModel();
+}
+$('bAiSave').onclick = () => { const k = $('aiKey').value.trim(); if (k && !/^sk-ant-/.test(k)) return toast('Anthropic API 키는 sk-ant- 로 시작해요', 3000); try { if (k) localStorage.setItem('bodam-ai-key', k); localStorage.setItem('bodam-ai-model', $('aiModel').value); } catch (e) {} $('aiKey').value = ''; aiStateUI(); toast(k ? 'AI를 연결했어요 (이 기기에만 저장)' : 'AI 모델을 바꿨어요', 2200); };
+$('bAiDel').onclick = () => { try { localStorage.removeItem('bodam-ai-key'); } catch (e) {} aiStateUI(); toast('AI 키를 지웠어요', 1800); };
+$('bApToSet').onclick = () => { $('setModal').hidden = false; setTimeout(() => $('aiKey').focus(), 100); };
+seg('segApDet', () => String(AP.det), v => { AP.det = +v; });
+$('bApRef').onclick = () => $('apRefIn').click();
+$('apRefIn').onchange = async () => { const f = $('apRefIn').files[0]; $('apRefIn').value = ''; if (!f) return; try { const im = await loadImg(f); AP.ref = imgData(im, 1024).canvas.toDataURL('image/jpeg', 0.85).split(',')[1]; $('bApRef').textContent = '참고 사진 바꾸기'; $('bApRefX').hidden = false; toast('참고 사진을 넣었어요', 1600); } catch (e) { toast(e.message, 3000); } };
+$('bApRefX').onclick = () => { AP.ref = null; $('bApRef').textContent = '참고 사진 넣기 (선택)'; $('bApRefX').hidden = true; };
+// 모델을 비슷한 위치·방향끼리 조각내기
+function segmentMesh(M, K) {
+  const nt = M.idx.length / 3, p = M.pos, I = M.idx, F = new Float64Array(nt * 6);
+  let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9]; for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[i + k]); mx[k] = Math.max(mx[k], p[i + k]); }
+  const dg = Math.hypot(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) || 1, n = new THREE.Vector3();
+  for (let t = 0; t < nt; t++) {
+    for (let k = 0; k < 3; k++) F[t * 6 + k] = (p[I[t * 3] * 3 + k] + p[I[t * 3 + 1] * 3 + k] + p[I[t * 3 + 2] * 3 + k]) / 3 / dg;
+    triNormal(M, t, n); F[t * 6 + 3] = n.x * 0.12; F[t * 6 + 4] = n.y * 0.12; F[t * 6 + 5] = n.z * 0.12;
+  }
+  const step = Math.max(1, Math.floor(nt / 30000)), m = Math.ceil(nt / step), Sp = new Float64Array(m * 6), Sw = new Float64Array(m).fill(1);
+  for (let j = 0, t = 0; t < nt; t += step, j++) for (let k = 0; k < 6; k++) Sp[j * 6 + k] = F[t * 6 + k];
+  const km = kmeans(Sp, Sw, K, 6, 15), lab0 = new Int32Array(nt);
+  for (let t = 0; t < nt; t++) lab0[t] = nearestCenter(km.centers, km.k, 6, F, t * 6);
+  // 같은 무리라도 떨어져 있으면 다른 조각으로, 아주 작은 조각은 이웃에 붙임
+  const adj = ensureAdj(M), comp = new Int32Array(nt).fill(-1), size = []; let nc = 0;
+  for (let t = 0; t < nt; t++) { if (comp[t] >= 0) continue; const q = [t]; comp[t] = nc; let s2 = 0; while (q.length) { const u = q.pop(); s2++; for (let e = 0; e < 3; e++) { const v2 = adj[u * 3 + e]; if (v2 >= 0 && comp[v2] < 0 && lab0[v2] === lab0[t]) { comp[v2] = nc; q.push(v2); } } } size.push(s2); nc++; }
+  const minS = Math.max(20, nt * 0.003);
+  for (let pass = 0; pass < 6; pass++) {
+    let ch = 0;
+    for (let t = 0; t < nt; t++) { const c = comp[t]; if (size[c] >= minS) continue; for (let e = 0; e < 3; e++) { const v2 = adj[t * 3 + e]; if (v2 >= 0 && comp[v2] !== c && size[comp[v2]] >= size[c]) { size[comp[v2]]++; size[c]--; comp[t] = comp[v2]; ch++; break; } } }
+    if (!ch) break;
+  }
+  const order = [...new Set(comp)].sort((a, b) => size[b] - size[a]), ren = new Map(order.map((c, i) => [c, i + 1]));
+  const out = new Int32Array(nt); for (let t = 0; t < nt; t++) out[t] = ren.get(comp[t]);
+  return { labels: out, count: order.length };
+}
+// 번호 붙인 화면 사진
+function shotWithNumbers(M, seg2, cam) {
+  const R = renderIds(1024, cam, M), base = R.map.find(x => x.M === M).base, W = R.W, H = R.H;
+  const rt = new THREE.WebGLRenderTarget(W, H); rt.texture.colorSpace = THREE.SRGBColorSpace;
+  const hide = [ring, selBox, cutPlane, bedGroup, C.preview, ...S.meshes.filter(o => o !== M).flatMap(o => o.objs)].filter(Boolean), vis = hide.map(o => o.visible); hide.forEach(o => o.visible = false);
+  renderer.setRenderTarget(rt); renderer.render(scene, cam); const buf = new Uint8Array(W * H * 4); renderer.readRenderTargetPixels(rt, 0, 0, W, H, buf); renderer.setRenderTarget(null); rt.dispose();
+  hide.forEach((o, i) => o.visible = vis[i]); need = true;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d'), im = x.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let xx = 0; xx < W; xx++) { const s = ((H - 1 - y) * W + xx) * 4, d = (y * W + xx) * 4; im.data[d] = buf[s]; im.data[d + 1] = buf[s + 1]; im.data[d + 2] = buf[s + 2]; im.data[d + 3] = 255; }
+  const P = new Int32Array(W * H).fill(0), stat = new Map();
+  for (let i = 0; i < W * H; i++) { const id = R.ids[i] - base; if (R.ids[i] < 0 || id < 0 || id >= seg2.labels.length) continue; const pl = seg2.labels[id]; P[i] = pl; let s = stat.get(pl); if (!s) stat.set(pl, s = [0, 0, 0]); s[0] += i % W; s[1] += (i / W) | 0; s[2]++; }
+  for (let y = 0; y < H - 1; y++) for (let xx = 0; xx < W - 1; xx++) { const i = y * W + xx; if (P[i] && (P[i] !== P[i + 1] || P[i] !== P[i + W])) { const d = i * 4; im.data[d] = im.data[d] * 0.3; im.data[d + 1] = im.data[d + 1] * 0.3; im.data[d + 2] = im.data[d + 2] * 0.3; } }
+  x.putImageData(im, 0, 0);
+  x.font = 'bold 15px sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  for (const [pl, s] of stat) { if (s[2] < 80) continue; const cx = s[0] / s[2], cy = s[1] / s[2]; x.fillStyle = 'rgba(255,255,255,.92)'; x.strokeStyle = '#111'; x.lineWidth = 1.5; x.beginPath(); x.arc(cx, cy, 12, 0, 7); x.fill(); x.stroke(); x.fillStyle = '#111'; x.fillText(String(pl), cx, cy + 1); }
+  return { b64: cv.toDataURL('image/jpeg', 0.85).split(',')[1], visible: [...stat.keys()].filter(k => stat.get(k)[2] >= 80) };
+}
+$('bApAI').onclick = async () => {
+  const key = aiKey(); if (!key) return toast('설정에서 AI를 먼저 연결해 주세요', 3000);
+  if (!APP && window.claude) return toast('이 미리보기 화면에서는 AI를 쓸 수 없어요. 앱이나 PC용 웹(bodamstudio.github.io)에서 써 주세요', 4500);
+  const M = S.sel || S.meshes.find(m => m.subtype === 'normal_part'); if (!M) return toast('먼저 모델을 여세요');
+  const ask = $('apPrompt').value.trim(); if (!ask) return toast('어떻게 칠할지 적어 주세요 (예: 모자는 빨강)', 3000);
+  try {
+    busy(1, '모델을 조각으로 나누는 중…', 0.15); await frame();
+    const sg = segmentMesh(M, AP.det);
+    busy(1, '앞·뒤 사진 찍는 중…', 0.3); await frame();
+    // 선택한 객체가 화면을 꽉 채우게 앞·뒤 카메라를 따로 맞춤
+    const box = new THREE.Box3(); M.geo.computeBoundingBox(); for (const o of M.objs) box.union(M.geo.boundingBox.clone().applyMatrix4(o.matrix));
+    const ctr = box.getCenter(new THREE.Vector3()), rad = box.getSize(new THREE.Vector3()).length() / 2 || 1;
+    const fitCam = rot => { const c = camera.clone(), dir = camera.position.clone().sub(controls.target).normalize(); dir.applyAxisAngle(new THREE.Vector3(0, 0, 1), rot); const asp = view.clientWidth / view.clientHeight, fov = THREE.MathUtils.degToRad(c.fov) / 2, d = rad / Math.sin(Math.min(fov, Math.atan(Math.tan(fov) * asp))) * 1.08; c.position.copy(ctr).addScaledVector(dir, d); c.up.set(0, 0, 1); c.near = d / 100; c.far = d * 10; c.lookAt(ctr); c.updateProjectionMatrix(); c.updateMatrixWorld(); return c; };
+    const s1 = shotWithNumbers(M, sg, fitCam(0)), s2 = shotWithNumbers(M, sg, fitCam(Math.PI));
+    const pal = S.pal.map((p, i) => (i + 1) + '번 ' + p.hex + ' ' + (colorName(p.hex, p.line) || '')).join(', ');
+    const text = `너는 3D 프린팅 색칠 도우미야. 첫 번째 사진은 모델을 지금 방향에서, 두 번째 사진은 반대쪽(180도 돌린 쪽)에서 본 모습이야. 모델은 ${sg.count}개 조각으로 나뉘어 있고, 같은 번호는 같은 조각이야. 조각 경계는 어두운 선으로 그려져 있어.${AP.ref ? ' 마지막 사진은 사용자가 원하는 완성 모습의 참고 사진이야.' : ''}
+사용자 요청: «${ask}»
+지금 필라멘트 슬롯: ${pal}. 요청한 색과 맞는 슬롯 색이 있으면 그 색을 그대로 써.
+요청에 해당하는 조각만 골라서 색을 정해. 요청과 관계없는 조각은 넣지 마. 확실하지 않은 조각은 빼.
+아래 형식의 JSON 하나만 답해 (설명 문장 없이):
+{"assignments":[{"patches":[번호,...],"color":"#RRGGBB","label":"부위 이름"}],"note":"한 줄 설명"}`;
+    const content = [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: s1.b64 } }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: s2.b64 } }];
+    if (AP.ref) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: AP.ref } });
+    content.push({ type: 'text', text });
+    busy(1, 'AI가 부위를 보는 중… (10~30초)', 0.55); await frame();
+    let res;
+    try { res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify({ model: aiModel(), max_tokens: 1500, messages: [{ role: 'user', content }] }) }); }
+    catch (e) { throw new Error('AI에 연결하지 못했어요. 인터넷 연결을 확인해 주세요'); }
+    const js = await res.json().catch(() => ({}));
+    if (!res.ok) { const m = (js.error && js.error.message) || res.status; throw new Error(res.status === 401 ? 'API 키가 맞지 않아요. 설정에서 다시 넣어 주세요' : res.status === 429 || res.status === 529 ? 'AI가 바빠요. 잠시 뒤 다시 해 주세요' : /credit|billing/i.test(m) ? 'Anthropic 계정 크레딧이 부족해요' : 'AI 오류: ' + m); }
+    const out = (js.content || []).map(c => c.text || '').join('');
+    const mjs = out.match(/\{[\s\S]*\}/); if (!mjs) throw new Error('AI 답을 이해하지 못했어요. 요청을 조금 더 구체적으로 적어 주세요');
+    const ans = JSON.parse(mjs[0]), asg = (ans.assignments || []).filter(a => Array.isArray(a.patches) && /^#?[0-9a-f]{6}$/i.test(a.color || ''));
+    if (!asg.length) throw new Error('AI가 칠할 부위를 찾지 못했어요' + (ans.note ? ': ' + ans.note : ''));
+    busy(1, '칠하는 중…', 0.85); await frame();
+    beginStroke(M); const used = [];
+    for (const a of asg) {
+      const hex = ('#' + a.color.replace('#', '')).toUpperCase(), L = lab(hex);
+      const same = S.pal.findIndex(p => { const q = lab(p.hex); return Math.hypot(L[0] - q[0], L[1] - q[1], L[2] - q[2]) < 6; });
+      const f = nearestFilament(L, 'any'), slot = same >= 0 ? same + 1 : slotFor(f.hex, f.line);
+      const set = new Set(a.patches.map(Number)), list = []; for (let t2 = 0; t2 < sg.labels.length; t2++) if (set.has(sg.labels[t2])) list.push(t2);
+      paintTris(M, list, slot); used.push((a.label || '') + '→' + slot + '번');
+    }
+    endStroke('AI로 칠하기'); busy(0); renderSlots(); renderFil(); renderInfo();
+    $('apAIMsg').textContent = 'AI: ' + (ans.note || '') + ' (' + used.join(', ') + ')';
+    toast('AI가 칠했어요. 마음에 안 들면 되돌리기를 누르세요', 3500);
+  } catch (e) { busy(0); console.error(e); toast(e.message || String(e), 5000); $('apAIMsg').textContent = e.message || String(e); }
+};
+aiStateUI();
 // ---------------- 열기·저장 선택 메뉴 ----------------
 function popMenu(anchor, items) {
   closeMenu();
