@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>3MF 색칠·수정 편집기</title>
+<title>Bodam Studio</title>
 <meta name="claude:search" content="Bambu Studio용 3MF 파일을 태블릿에서 열어 원하는 부위를 필라멘트 색으로 칠하고, 크기·회전·자르기·조각 붓으로 모양을 부분 수정한 뒤 다시 3MF로 저장하는 편집기입니다. 붓, 채우기, 높이별 칠하기, 세분화, 실행취소를 지원하고 S펜과 손가락 조작에 맞춰져 있습니다. 슬라이서의 색칠 도구와 비슷한 웹 앱입니다.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
@@ -27,7 +27,10 @@ button,input,select{font:inherit;color:inherit}
 <style>
 .app{display:grid;grid-template-rows:56px minmax(0,1fr);height:100dvh}
 header{display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--panel)}
-header h1{font-size:17px;margin:0;font-weight:700;white-space:nowrap}
+header h1{font-size:18px;margin:0;font-weight:500;white-space:nowrap;letter-spacing:.02em;display:flex;align-items:baseline;gap:6px}
+header h1 b{font-weight:800;color:var(--acc)}
+header h1 small{font-size:11px;font-weight:500;color:var(--mute);letter-spacing:.06em;margin-left:4px}
+@media(max-width:700px){header h1 small{display:none}}
 header .fname{color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 .btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
 .btn:focus-visible,.ic:focus-visible,.seg button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
@@ -39,7 +42,7 @@ header .fname{color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ell
 </style>
 <div class="app">
 <header>
-  <h1>3MF 편집기</h1>
+  <h1 class="brand">Bodam <b>Studio</b><small>3MF Paint · Edit</small></h1>
   <span class="fname" id="fname">파일을 열어 시작하세요</span>
   <button class="btn sm" id="bOpen">열기</button>
   <button class="btn sm pri" id="bSave" disabled>3MF 저장</button>

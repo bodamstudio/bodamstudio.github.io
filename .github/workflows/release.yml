@@ -54,6 +54,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           V=${{ github.run_number }}
-          cp android/app/build/outputs/apk/release/app-release.apk 3mf-editor.apk
+          cp android/app/build/outputs/apk/release/app-release.apk bodam-studio.apk
           NOTES=$(git log -1 --pretty=%B)
-          gh release create "v$V" 3mf-editor.apk --title "1.0.$V" --notes "$NOTES" --latest
+          gh release create "v$V" bodam-studio.apk --title "Bodam Studio 1.0.$V" --notes "$NOTES" --latest

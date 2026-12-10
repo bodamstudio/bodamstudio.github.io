@@ -1,4 +1,4 @@
-# 3MF 편집기 (안드로이드 앱)
+# Bodam Studio — 3MF Paint · Edit (안드로이드 앱)
 
 갤럭시탭에서 Bambu Studio 3MF·STL·OBJ를 열어 원하는 부위를 필라멘트 색으로 칠하고, 크기·회전·자르기·조각 붓으로 모양을 고친 뒤 다시 3MF로 저장하는 앱입니다.
 

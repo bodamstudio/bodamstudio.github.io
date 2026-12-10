@@ -188,7 +188,7 @@ public class MainActivity extends Activity {
             if (BuildConfig.UPDATE_REPO.isEmpty()) throw new Exception("업데이트 서버가 설정되지 않은 빌드예요");
             HttpURLConnection c = (HttpURLConnection) new URL("https://api.github.com/repos/" + BuildConfig.UPDATE_REPO + "/releases/latest").openConnection();
             c.setRequestProperty("Accept", "application/vnd.github+json");
-            c.setRequestProperty("User-Agent", "E3mfEditor");
+            c.setRequestProperty("User-Agent", "BodamStudio");
             c.setConnectTimeout(10000); c.setReadTimeout(15000);
             if (c.getResponseCode() != 200) throw new Exception("서버 응답 " + c.getResponseCode());
             JSONObject r = new JSONObject(readAll(c.getInputStream()));
@@ -211,13 +211,13 @@ public class MainActivity extends Activity {
         try {
             File dir = new File(getExternalCacheDir(), "update");
             dir.mkdirs();
-            File f = new File(dir, "3mf-editor.apk");
+            File f = new File(dir, "bodam-studio.apk");
             HttpURLConnection c = null;
             String u = url;
             for (int hop = 0; hop < 6; hop++) { // GitHub 은 다른 주소로 넘겨 줌
                 c = (HttpURLConnection) new URL(u).openConnection();
                 c.setInstanceFollowRedirects(false);
-                c.setRequestProperty("User-Agent", "E3mfEditor");
+                c.setRequestProperty("User-Agent", "BodamStudio");
                 c.setConnectTimeout(15000); c.setReadTimeout(30000);
                 int code = c.getResponseCode();
                 if (code >= 300 && code < 400) { u = c.getHeaderField("Location"); c.disconnect(); continue; }
