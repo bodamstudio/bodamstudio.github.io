@@ -5,6 +5,7 @@
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>
         <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
         <item name="android:windowSplashScreenBackground">@color/splash</item>
         <item name="android:windowSplashScreenIconBackgroundColor">#FFFCFCFB</item>
     </style>
