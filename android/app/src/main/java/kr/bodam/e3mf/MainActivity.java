@@ -52,6 +52,7 @@ public class MainActivity extends Activity {
     private String saveName;
     private boolean pageReady = false;
     private File lastApk;
+    private ChatGpt gpt;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -107,6 +108,7 @@ public class MainActivity extends Activity {
             }
         });
 
+        gpt = new ChatGpt(this, this::js);
         web.addJavascriptInterface(new Bridge(), "Android");
         takeIntent(getIntent());
         web.loadUrl(HOST + "/assets/www/index.html");
@@ -125,6 +127,7 @@ public class MainActivity extends Activity {
         if (Intent.ACTION_VIEW.equals(intent.getAction())) u = intent.getData();
         else if (Intent.ACTION_SEND.equals(intent.getAction())) u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
         if (u == null) return;
+        if ("bodamstudio".equals(u.getScheme())) return;   // ChatGPT 로그인 뒤 돌아오기
         pendingUri = u;
         pendingName = displayName(u);
     }
@@ -342,6 +345,15 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void checkUpdate(boolean quiet) { new Thread(() -> MainActivity.this.checkUpdate(quiet)).start(); }
+
+        // ChatGPT 로그인 (Sign in with ChatGPT)
+        @JavascriptInterface public String gptStatus() { return gpt.status(); }
+        @JavascriptInterface public void gptLogin() { gpt.login(); }
+        @JavascriptInterface public void gptCancel() { gpt.cancelLogin(); }
+        @JavascriptInterface public void gptLogout() { gpt.logout(); }
+        @JavascriptInterface public void gptModels() { gpt.models(); }
+        @JavascriptInterface public void gptSetModel(String m) { gpt.setModel(m); }
+        @JavascriptInterface public void gptAsk(String id, String req) { gpt.ask(id, req); }
 
         @JavascriptInterface
         public void downloadUpdate(String url) { new Thread(() -> MainActivity.this.downloadUpdate(url)).start(); }

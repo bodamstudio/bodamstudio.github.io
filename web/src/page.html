@@ -565,6 +565,12 @@ input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;b
       <div class="row"><span>AI 연결 (선택)</span><b id="aiState">연결 안 됨</b></div>
       <p class="hint" style="margin:6px 0">‘자동 칠하기 → 어시스턴트’에 쓰여요. 쓸 AI를 고르고 그 회사에서 만든 API 키를 넣으세요. 키는 이 기기에만 저장되고, 사용 요금은 각 회사 계정으로 나가요.</p>
       <div class="seg" id="segAiProv"><button data-v="openai">ChatGPT</button><button data-v="gemini">Gemini</button><button data-v="claude">Claude</button></div>
+      <div id="gptBox" hidden style="border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:8px 0">
+        <div class="row" style="padding:2px 0"><span>ChatGPT 계정으로 쓰기 <small style="color:var(--mut)">Plus·Pro</small></span><b id="gptState">로그인 안 됨</b></div>
+        <p class="hint" id="gptHint" style="margin:4px 0 8px">API 키 없이 내 ChatGPT 요금제 사용량으로 어시스턴트를 써요. 로그인 창이 브라우저로 열리고, 끝나면 앱으로 돌아와요. 사용량은 ChatGPT 설정에서 확인·제한할 수 있어요.</p>
+        <div id="gptIn" hidden><select id="gptModel" style="margin-bottom:8px"></select></div>
+        <div class="row2"><button class="btn sm pri" id="bGptLogin">ChatGPT로 로그인</button><button class="btn sm" id="bGptUse" hidden>계정으로 쓰기</button><button class="btn sm" id="bGptOut" hidden>로그아웃</button></div>
+      </div>
       <p class="hint" id="aiProvHint" style="margin:6px 0"></p>
       <input type="password" id="aiKey" placeholder="API 키" autocomplete="off" style="text-align:left">
       <div class="grid3" style="margin-top:8px"><div style="grid-column:span 2"><select id="aiModel"></select></div><button class="btn sm" id="bAiSave">저장</button></div>

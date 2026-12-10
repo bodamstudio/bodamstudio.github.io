@@ -1653,7 +1653,31 @@ const AIC = (() => { let c = {}; try { c = JSON.parse(localStorage.getItem('boda
 const aiSaveCfg = () => { try { localStorage.setItem('bodam-ai', JSON.stringify(AIC)); } catch (e) {} };
 let aiEdit = AIC.use || 'gemini';
 const aiModelOf = p => AIC.models[p] || PROV[p].models[0][0];
-const aiKey = () => AIC.use ? AIC.keys[AIC.use] || '' : '';
+// ChatGPT 계정 로그인(앱 전용): 토큰은 앱(Java)만 갖고, 웹은 상태만 봄
+const GPTOK = !!(APP && APP.gptStatus);
+let GPT = { signedIn: false };
+const gptRefresh = () => { if (GPTOK) try { GPT = JSON.parse(APP.gptStatus()) || {}; } catch (e) {} if (!GPT.signedIn && AIC.use === 'chatgpt') { AIC.use = Object.keys(AIC.keys).find(p => AIC.keys[p]) || ''; aiSaveCfg(); } };
+const gptCalls = {};
+window.__gpt = (what, ok, data) => {
+  if (what === 'gptLogin') {
+    busy(0); gptRefresh();
+    if (ok) { AIC.use = 'chatgpt'; aiSaveCfg(); toast('ChatGPT 계정을 연결했어요' + (data ? ': ' + data : ''), 2600); APP.gptModels(); }
+    else toast('ChatGPT 로그인 실패: ' + data, 4500);
+    aiStateUI(); return;
+  }
+  if (what === 'gptModels') {
+    if (ok) { try { AIC.gptModels = JSON.parse(data); } catch (e) { AIC.gptModels = []; }
+      const cur = AIC.models.chatgpt; if (AIC.gptModels.length && !AIC.gptModels.some(m => m.id === cur)) { const pick = AIC.gptModels.find(m => /sol/i.test(m.id)) || AIC.gptModels[0]; AIC.models.chatgpt = pick.id; APP.gptSetModel(pick.id); }
+      aiSaveCfg(); aiStateUI(); }
+    else toast('ChatGPT 모델 목록을 못 받았어요: ' + data, 3500);
+    return;
+  }
+  if (what.startsWith('gptAsk:')) { const f = gptCalls[what.slice(7)]; if (f) { delete gptCalls[what.slice(7)]; f(ok, data); } }
+};
+gptRefresh();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && GPTOK) { gptRefresh(); aiStateUI(); } });
+if (GPT.signedIn && !(AIC.gptModels && AIC.gptModels.length)) setTimeout(() => APP.gptModels(), 1500);
+const aiKey = () => AIC.use === 'chatgpt' ? (GPT.signedIn ? 'login' : '') : AIC.use ? AIC.keys[AIC.use] || '' : '';
 function aiStateUI() {
   const P = PROV[aiEdit], k = AIC.keys[aiEdit];
   $('aiKey').placeholder = k ? '저장됨 (' + k.slice(0, 8) + '…) — 바꾸려면 새 키 입력' : P.ph;
@@ -1663,13 +1687,26 @@ function aiStateUI() {
   sel.add(new Option('직접 입력…', '__custom'));
   const known = P.models.some(m => m[0] === cur); sel.value = known ? cur : '__custom';
   $('aiModelX').hidden = known; if (!known) $('aiModelX').value = cur;
-  $('segAiProv').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === aiEdit); b.classList.toggle('has', !!AIC.keys[b.dataset.v]); });
-  const u = AIC.use && AIC.keys[AIC.use];
-  $('aiState').textContent = u ? PROV[AIC.use].name + ' 사용 중' : '연결 안 됨';
+  $('segAiProv').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === aiEdit); b.classList.toggle('has', !!AIC.keys[b.dataset.v] || (b.dataset.v === 'openai' && GPT.signedIn)); });
+  // ChatGPT 계정 칸
+  $('gptBox').hidden = aiEdit !== 'openai';
+  if (!GPTOK) { $('gptState').textContent = '앱 전용'; $('gptHint').textContent = 'ChatGPT 계정 로그인은 갤럭시탭 Bodam Studio 앱에서만 돼요 (OpenAI가 기기 안 앱에만 허용). 웹에서는 아래 API 키를 쓰세요.'; $('bGptLogin').hidden = true; }
+  else {
+    $('gptState').textContent = GPT.signedIn ? (GPT.email || '로그인됨') + (AIC.use === 'chatgpt' ? ' · 사용 중' : '') : '로그인 안 됨';
+    $('bGptLogin').hidden = GPT.signedIn; $('bGptOut').hidden = !GPT.signedIn; $('bGptUse').hidden = !GPT.signedIn || AIC.use === 'chatgpt';
+    $('gptIn').hidden = !GPT.signedIn;
+    const gs = $('gptModel'), list = AIC.gptModels || [], cm = AIC.models.chatgpt || GPT.model || ''; gs.innerHTML = '';
+    for (const m of list) gs.add(new Option(m.name && m.name !== m.id ? m.name + ' (' + m.id + ')' : m.id, m.id));
+    if (cm && !list.some(m => m.id === cm)) gs.add(new Option(cm, cm));
+    if (!gs.options.length) gs.add(new Option('모델 목록 받는 중…', ''));
+    gs.value = cm;
+  }
+  const u = aiKey();
+  $('aiState').textContent = u ? (AIC.use === 'chatgpt' ? 'ChatGPT 계정' : PROV[AIC.use].name) + ' 사용 중' : '연결 안 됨';
   $('bAiUse').disabled = !k || AIC.use === aiEdit; $('bAiUse').textContent = AIC.use === aiEdit && k ? '지금 쓰는 AI' : '이 AI로 쓰기';
   $('bAiDel').disabled = !k;
   if ($('apAINoKey')) $('apAINoKey').hidden = !!u;
-  if ($('apAIWho')) $('apAIWho').textContent = u ? PROV[AIC.use].name + ' · ' + aiModelOf(AIC.use) : '';
+  if ($('apAIWho')) $('apAIWho').textContent = u ? (AIC.use === 'chatgpt' ? 'ChatGPT 계정 · ' + (AIC.models.chatgpt || '') : PROV[AIC.use].name + ' · ' + aiModelOf(AIC.use)) : '';
 }
 $('segAiProv').onclick = e => { const b = e.target.closest('button'); if (!b) return; aiEdit = b.dataset.v; $('aiKey').value = ''; aiStateUI(); };
 $('aiModel').onchange = () => { $('aiModelX').hidden = $('aiModel').value !== '__custom'; if (!$('aiModelX').hidden) $('aiModelX').focus(); };
@@ -1681,10 +1718,20 @@ $('bAiSave').onclick = () => {
   if (k) AIC.keys[aiEdit] = k; AIC.models[aiEdit] = m; AIC.use = aiEdit; aiSaveCfg(); $('aiKey').value = ''; aiStateUI();
   toast(P.name + '를 연결했어요 (키는 이 기기에만 저장)', 2400);
 };
+$('bGptLogin').onclick = () => { if (!GPTOK) return; busy(1, '브라우저에서 ChatGPT 로그인을 마치고 돌아오세요…', 0.3); APP.gptLogin(); };
+$('busy').addEventListener('click', () => { if (GPTOK && $('busyT').textContent.startsWith('브라우저에서 ChatGPT')) { APP.gptCancel(); busy(0); } });
+$('bGptOut').onclick = () => { APP.gptLogout(); gptRefresh(); aiStateUI(); toast('ChatGPT 계정 연결을 끊었어요', 2000); };
+$('bGptUse').onclick = () => { AIC.use = 'chatgpt'; aiSaveCfg(); aiStateUI(); toast('ChatGPT 계정으로 쓸게요', 1800); };
+$('gptModel').onchange = () => { const m = $('gptModel').value; if (!m) return; AIC.models.chatgpt = m; APP.gptSetModel(m); aiSaveCfg(); aiStateUI(); };
 $('bAiUse').onclick = () => { if (!AIC.keys[aiEdit]) return; AIC.use = aiEdit; aiSaveCfg(); aiStateUI(); toast(PROV[aiEdit].name + '로 바꿨어요', 1800); };
 $('bAiDel').onclick = () => { delete AIC.keys[aiEdit]; if (AIC.use === aiEdit) AIC.use = Object.keys(AIC.keys).find(p => AIC.keys[p]) || ''; aiSaveCfg(); aiStateUI(); toast(PROV[aiEdit].name + ' 키를 지웠어요', 1800); };
 // 세 AI 공통 호출: 이미지(JPEG base64 배열) + 글 → 답 글
 async function callAI(images, text) {
+  if (AIC.use === 'chatgpt') {
+    if (!GPT.signedIn) throw new Error('ChatGPT 계정 로그인이 필요해요');
+    const id = String(Date.now()) + Math.random().toString(36).slice(2, 6);
+    return await new Promise((res, rej) => { gptCalls[id] = (ok, d) => ok ? res(d) : rej(new Error(d)); APP.gptAsk(id, JSON.stringify({ model: AIC.models.chatgpt || '', images, text })); });
+  }
   const p = AIC.use, key = aiKey(), model = aiModelOf(p), P = PROV[p];
   let url, opt;
   if (p === 'claude') {
@@ -1787,7 +1834,7 @@ $('bApAI').onclick = async () => {
 아래 형식의 JSON 하나만 답해 (설명 문장 없이):
 {"assignments":[{"patches":[번호,...],"color":"#RRGGBB","label":"부위 이름"}],"note":"한 줄 설명"}`;
     const imgs = [s1.b64, s2.b64]; if (AP.ref) imgs.push(AP.ref);
-    busy(1, PROV[AIC.use].name + '가 부위를 보는 중… (10~40초)', 0.55); await frame();
+    busy(1, (AIC.use === 'chatgpt' ? 'ChatGPT' : PROV[AIC.use].name) + '가 부위를 보는 중… (10~40초)', 0.55); await frame();
     const out = await callAI(imgs, text);
     const mjs = out.match(/\{[\s\S]*\}/); if (!mjs) throw new Error('답을 이해하지 못했어요. 요청을 조금 더 구체적으로 적어 주세요');
     const ans = JSON.parse(mjs[0]), asg = (ans.assignments || []).filter(a => Array.isArray(a.patches) && /^#?[0-9a-f]{6}$/i.test(a.color || ''));
@@ -1802,7 +1849,7 @@ $('bApAI').onclick = async () => {
       paintTris(M, list, slot); used.push((a.label || '') + '→' + slot + '번');
     }
     endStroke('어시스턴트로 칠하기'); busy(0); renderSlots(); renderFil(); renderInfo();
-    $('apAIMsg').textContent = PROV[AIC.use].name + ': ' + (ans.note || '') + ' (' + used.join(', ') + ')';
+    $('apAIMsg').textContent = (AIC.use === 'chatgpt' ? 'ChatGPT' : PROV[AIC.use].name) + ': ' + (ans.note || '') + ' (' + used.join(', ') + ')';
     toast('어시스턴트가 칠했어요. 마음에 안 들면 되돌리기를 누르세요', 3500);
   } catch (e) { busy(0); console.error(e); toast(e.message || String(e), 5000); $('apAIMsg').textContent = e.message || String(e); }
 };
