@@ -436,3 +436,33 @@ export function parseOBJ(text) {
   }
   return { pos, idx };
 }
+
+// 같은 세 점을 쓰는 겹친 삼각형 정리 (반대 방향 쌍은 둘 다 제거, 같은 방향 중복은 하나만)
+export function dedupeFaces(r) {
+  const idx = r.idx, nt = idx.length / 3, seen = new Map(), drop = new Uint8Array(nt);
+  for (let t = 0; t < nt; t++) {
+    const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
+    if (a === b || b === c || a === c) { drop[t] = 1; continue; }
+    const s = [a, b, c].sort((x, y) => x - y), k = s[0] + ',' + s[1] + ',' + s[2];
+    const o = seen.get(k);
+    if (o === undefined) { seen.set(k, t); continue; }
+    if (o < 0) continue;
+    const oa = idx[o * 3], ob = idx[o * 3 + 1], oc = idx[o * 3 + 2];
+    const same = (oa === a && ob === b) || (oa === b && ob === c) || (oa === c && ob === a);
+    if (same) drop[t] = 1; else { drop[t] = 1; drop[o] = 1; seen.set(k, -1); }
+  }
+  if (!drop.some(x => x)) return r;
+  const ni = [], np = [];
+  for (let t = 0; t < nt; t++) if (!drop[t]) { ni.push(idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]); np.push(r.paint[t]); }
+  return compact({ pos: r.pos, idx: ni, paint: np });
+}
+// 변 하나를 두 면이 정확히 나눠 쓰지 않는 곳 수 (열린 변 + 3개 이상 겹친 변)
+export function badEdges(idx, nv) {
+  const m = new Map();
+  for (let t = 0; t < idx.length / 3; t++) for (let e = 0; e < 3; e++) {
+    const a = idx[t * 3 + e], b = idx[t * 3 + (e + 1) % 3], k = a < b ? a * nv + b : b * nv + a;
+    m.set(k, (m.get(k) || 0) + 1);
+  }
+  let bad = 0; for (const v of m.values()) if (v !== 2) bad++;
+  return bad + openEdges(idx, nv);
+}
