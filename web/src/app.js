@@ -383,6 +383,7 @@ function renderSlots() {
     const sp = document.createElement('span'); sp.textContent = i ? String(i) : '지움'; b.append(sp);
     b.title = i ? i + '번 필라멘트' : '지우개'; b.setAttribute('aria-label', b.title);
     b.onclick = () => { S.slot = i; renderSlots(); updateCur(); if (S.tool === 'view' || S.tool === 'sculpt') setTool('brush'); };
+    if (i) b.ondblclick = () => openPick(i, 'edit');
     el.append(b);
   };
   S.pal.forEach((p, i) => mk(i + 1)); mk(0);
@@ -758,42 +759,113 @@ function renderFil() {
   $('filSrc').textContent = S.proj ? (S.proj.plain ? '프로젝트 설정 없음' : (S.proj.settings.printer_model || '') + ' 프로젝트') : '';
   S.pal.forEach((p, i) => {
     const r = document.createElement('div'); r.className = 'fr';
-    const sw = document.createElement('button'); sw.className = 'sw'; sw.style.background = p.hex; sw.setAttribute('aria-label', (i + 1) + '번 색 바꾸기'); sw.onclick = () => openPick(i + 1);
+    const sw = document.createElement('button'); sw.className = 'sw'; sw.style.background = p.hex; sw.setAttribute('aria-label', (i + 1) + '번 색 바꾸기'); sw.onclick = () => openPick(i + 1, 'edit');
     const nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = (i + 1) + '번 · ' + (colorName(p.hex) || p.hex);
     const sm = document.createElement('small'); sm.textContent = (p.id || p.type || 'PLA') + ' · ' + p.hex; nm.append(sm);
-    const b = document.createElement('button'); b.className = 'btn sm'; b.textContent = '색 바꾸기'; b.onclick = () => openPick(i + 1);
+    const b = document.createElement('button'); b.className = 'btn sm'; b.textContent = '색 바꾸기'; b.onclick = () => openPick(i + 1, 'edit');
     r.append(sw, nm, b); el.append(r);
   });
   $('bAddSlot').disabled = S.pal.length >= 16 || !S.proj;
 }
 function colorName(hex) { for (const line of ['Basic', 'Matte']) for (const c of BD.colors[line] || []) if ((c.h || '').toUpperCase() === hex.toUpperCase()) return c.n + (line === 'Matte' ? ' (무광)' : ''); return ''; }
-function openPick(slot) {
-  pickFor = slot; $('pickCard').hidden = false; $('pickT').textContent = slot + '번 색 고르기'; $('hexIn').value = S.pal[slot - 1].hex; renderPick();
-  $('pickCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+// mode: 'use' = 고른 색으로 칠하기(없으면 슬롯 자동 추가), 'edit' = 그 칸 색 바꾸기
+let pickMode = 'use';
+function openPick(slot, mode) {
+  pickMode = mode || 'use';
+  if (pickMode === 'edit' && !slot) return toast('지우개 칸은 색을 바꿀 수 없어요. 색 칸을 먼저 고르세요');
+  pickFor = slot || 0; showTab('paint'); $('pickCard').hidden = false;
+  $('pickT').textContent = pickMode === 'edit' ? slot + '번 칸 색 바꾸기 (칠한 곳도 함께 바뀜)' : '칠할 색 고르기';
+  $('bEditSlot').hidden = pickMode !== 'edit'; $('bHex').hidden = pickMode === 'edit';
+  if (pickMode === 'edit') $('bEditSlot').textContent = slot + '번 칸을 이 색으로';
+  const hex = slot ? S.pal[slot - 1].hex : (S.slot ? S.pal[S.slot - 1].hex : '#FF6A13'); $('cOld').style.background = hex; setPicked(hex, true); renderPick();
+  setTimeout(() => $('pickCard').scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
 }
-seg('segLine', () => pickLine, v => { pickLine = v; renderPick(); });
+function useColor(hex, line) {
+  hex = hex.toUpperCase();
+  let i = S.pal.findIndex(p => p.hex === hex);
+  if (i < 0) {
+    if (S.pal.length >= 16) return toast('필라멘트 슬롯은 16개까지예요. 안 쓰는 칸의 색을 바꿔 주세요', 3500);
+    const srcP = [...S.pal].reverse().find(p => /^PLA/i.test(p.type)) || S.pal[0] || {};
+    S.pal.push({ hex, type: srcP.type || 'PLA', id: srcP.id || '', line: line || null, added: true }); S.palChanged = true; linByte.clear();
+    i = S.pal.length - 1; toast((i + 1) + '번 필라멘트로 추가했어요. 이제 칠하세요', 2400);
+  } else toast((i + 1) + '번 필라멘트와 같은 색이에요. 그 칸으로 칠해요', 2200);
+  S.slot = i + 1; renderSlots(); renderFil(); updateCur(); $('pickCard').hidden = true;
+  if (S.tool !== 'brush' && S.tool !== 'fill') setTool('brush');
+}
+function choose(hex, line) { if (pickMode === 'edit') setSlotColor(pickFor, hex, line); else useColor(hex, line); }
+let pickLineShow = () => {};
+pickLineShow = seg('segLine', () => pickLine, v => { pickLine = v; renderPick(); });
+pickLine = 'custom'; pickLineShow();
 function renderPick() {
+  $('custom').hidden = pickLine !== 'custom'; $('pick').hidden = pickLine === 'custom';
+  if (pickLine === 'custom') { drawSV(); return; }
   const el = $('pick'); el.innerHTML = '';
   for (const c of BD.colors[pickLine] || []) {
     const hex = c.h, nm = c.n;
     const b = document.createElement('button'); const i = document.createElement('i'); i.style.background = hex; b.append(i, nm);
-    b.onclick = () => setSlotColor(pickFor, hex, pickLine); el.append(b);
+    b.onclick = () => choose(hex, pickLine); el.append(b);
   }
 }
-$('bHex').onclick = () => { let v = $('hexIn').value.trim(); if (!v.startsWith('#')) v = '#' + v; if (!/^#[0-9a-f]{6}$/i.test(v)) return toast('#RRGGBB 형식으로 넣어 주세요'); setSlotColor(pickFor, v.toUpperCase()); };
+// ---- 원하는 색 고르기 (채도·명도 판 + 색상 막대) ----
+const HSV = { h: 0, s: 0, v: 1 }; let picked = '#FFFFFF', pickedLine = null;
+const hsv2hex = (h, s, v) => { const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); }; return '#' + [f(5), f(3), f(1)].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join('').toUpperCase(); };
+function hex2hsv(hex) { const r = parseInt(hex.substr(1, 2), 16) / 255, g = parseInt(hex.substr(3, 2), 16) / 255, b = parseInt(hex.substr(5, 2), 16) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn; let h = 0; if (d) { if (mx === r) h = 60 * (((g - b) / d) % 6); else if (mx === g) h = 60 * ((b - r) / d + 2); else h = 60 * ((r - g) / d + 4); } if (h < 0) h += 360; return { h, s: mx ? d / mx : 0, v: mx }; }
+function drawSV() {
+  const c = $('svC'), r = c.getBoundingClientRect(); if (!r.width) return;
+  const W = Math.round(r.width), H = Math.round(r.height); if (c.width !== W) { c.width = W; c.height = H; }
+  const x = c.getContext('2d');
+  x.fillStyle = hsv2hex(HSV.h, 1, 1); x.fillRect(0, 0, W, H);
+  let g = x.createLinearGradient(0, 0, W, 0); g.addColorStop(0, '#fff'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+  g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, '#000'); x.fillStyle = g; x.fillRect(0, 0, W, H);
+  const d = $('svDot'); d.style.left = (HSV.s * 100) + '%'; d.style.top = ((1 - HSV.v) * 100) + '%'; d.style.background = picked;
+}
+function setPicked(hex, fromOutside, line) {
+  picked = hex.toUpperCase(); pickedLine = line || null;
+  if (fromOutside) { const t = hex2hsv(picked); if (t.s > 0.001) HSV.h = t.h; HSV.s = t.s; HSV.v = t.v; $('hueR').value = HSV.h; }
+  $('cNew').style.background = picked; if (document.activeElement !== $('hexIn')) $('hexIn').value = picked;
+  drawSV(); renderNear();
+}
+function svPointer(e) {
+  const r = $('svC').getBoundingClientRect();
+  HSV.s = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); HSV.v = Math.min(1, Math.max(0, 1 - (e.clientY - r.top) / r.height));
+  setPicked(hsv2hex(HSV.h, HSV.s, HSV.v));
+}
+$('svC').addEventListener('pointerdown', e => { $('svC').setPointerCapture(e.pointerId); svPointer(e); });
+$('svC').addEventListener('pointermove', e => { if (e.buttons || e.pressure > 0) svPointer(e); });
+$('hueR').addEventListener('input', e => { HSV.h = +e.target.value; setPicked(hsv2hex(HSV.h, HSV.s, HSV.v)); });
+$('hexIn').addEventListener('input', e => { let v = e.target.value.trim(); if (!v.startsWith('#')) v = '#' + v; if (/^#[0-9a-f]{6}$/i.test(v)) setPicked(v, true); });
+new ResizeObserver(() => { if (!$('pickCard').hidden && pickLine === 'custom') drawSV(); }).observe($('svC'));
+// Lab 색차로 가장 비슷한 Bambu 색 3개
+function lab(hex) {
+  const f = c => { c /= 255; return c > 0.04045 ? Math.pow((c + 0.055) / 1.055, 2.4) : c / 12.92; };
+  const r = f(parseInt(hex.substr(1, 2), 16)), g = f(parseInt(hex.substr(3, 2), 16)), b = f(parseInt(hex.substr(5, 2), 16));
+  const X = (r * 0.4124 + g * 0.3576 + b * 0.1805) / 0.95047, Y = r * 0.2126 + g * 0.7152 + b * 0.0722, Z = (r * 0.0193 + g * 0.1192 + b * 0.9505) / 1.08883;
+  const t = v => v > 0.008856 ? Math.cbrt(v) : 7.787 * v + 16 / 116;
+  return [116 * t(Y) - 16, 500 * (t(X) - t(Y)), 200 * (t(Y) - t(Z))];
+}
+function renderNear() {
+  const L = lab(picked), list = [];
+  for (const line of ['Basic', 'Matte']) for (const c of BD.colors[line] || []) { const q = lab(c.h); list.push({ c, line, d: Math.hypot(L[0] - q[0], L[1] - q[1], L[2] - q[2]) }); }
+  list.sort((a, b) => a.d - b.d);
+  const el = $('near'); el.innerHTML = '';
+  list.slice(0, 3).forEach(o => {
+    const b = document.createElement('button'), i = document.createElement('i'), t = document.createElement('span');
+    i.style.background = o.c.h; t.textContent = o.c.n + (o.line === 'Matte' ? ' (무광)' : '') + (o.d < 2.5 ? ' · 거의 같음' : ' · 차이 ' + o.d.toFixed(0));
+    b.append(i, t); b.onclick = () => choose(o.c.h, o.line); el.append(b);
+  });
+}
+$('bHex').onclick = () => useColor(picked, pickedLine);
+$('bEditSlot').onclick = () => setSlotColor(pickFor, picked, pickedLine);
+$('bPickX').onclick = () => { $('pickCard').hidden = true; };
+$('bSlotColor').onclick = () => openPick(S.slot, 'edit');
+$('bSlotAdd').onclick = () => openPick(0, 'use');
 function setSlotColor(slot, hex, line) {
   if (!slot) return;
-  S.pal[slot - 1].hex = hex.toUpperCase(); if (line) S.pal[slot - 1].line = line; S.palChanged = true; linByte.clear();
+  S.pal[slot - 1].hex = hex.toUpperCase(); S.pal[slot - 1].line = line || null; $('cOld').style.background = S.pal[slot - 1].hex; S.palChanged = true; linByte.clear();
   for (const M of S.meshes) recolor(M);
-  renderSlots(); renderFil(); renderInfo(); toast(slot + '번 색을 바꿨어요', 1400);
+  renderSlots(); renderFil(); renderInfo(); $('pickCard').hidden = true; toast(slot + '번 칸 색을 바꿨어요', 1600);
 }
-$('bAddSlot').onclick = () => {
-  if (S.pal.length >= 16) return;
-  const used = new Set(S.pal.map(p => p.hex)), cand = (BD.colors.Basic || []).map(c => c.h).find(h => !used.has(h)) || '#888888';
-  const srcP = [...S.pal].reverse().find(p => /^PLA/i.test(p.type)) || S.pal[0] || {};
-  S.pal.push({ hex: cand, type: srcP.type || 'PLA', id: srcP.id || '', added: true }); S.palChanged = true;
-  renderSlots(); renderFil(); openPick(S.pal.length);
-};
+$('bAddSlot').onclick = () => openPick(0, 'use');
 
 // ---------------- 정보 ----------------
 function renderInfo() {
@@ -863,7 +935,10 @@ async function save() {
       });
       zip.file('Metadata/model_settings.config', t);
     }
-    // 3) 필라멘트 색·슬롯
+    // 3) 필라멘트 색·슬롯 — 새로 추가했지만 한 번도 칠하지 않은 마지막 칸들은 빼고 저장
+    const used = new Set(); for (const M of S.meshes) { used.add(M.ext); for (let t = 0; t < M.paint.length; t++) used.add(M.paint[t]); }
+    while (S.pal.length > 1 && S.pal[S.pal.length - 1].added && !used.has(S.pal.length)) S.pal.pop();
+    renderSlots(); renderFil();
     if (P.settings && (S.palChanged || S.pal.length > P.settings.filament_colour.length)) {
       const c = JSON.parse(JSON.stringify(P.settings));
       const oldHex = c.filament_colour.map(h => ('#' + h.replace('#', '').slice(0, 6)).toUpperCase());

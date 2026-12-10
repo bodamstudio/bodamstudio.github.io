@@ -158,6 +158,17 @@ select{text-align:left}
 .savebar{flex:none;border-top:1px solid var(--line);padding:10px 16px;display:flex;gap:10px;align-items:center}
 .savebar .btn{flex:1}
 .savebar small{color:var(--mute);font-size:12px;flex:1.2}
+.svw{position:relative;height:170px;border-radius:10px;overflow:hidden;touch-action:none;margin-top:6px}
+.svw canvas{width:100%;height:100%;display:block}
+.svw i{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1px #0006,0 2px 6px #0005;pointer-events:none}
+input.hue{-webkit-appearance:none;appearance:none;height:26px;border-radius:13px;margin:12px 0 4px;background:linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:#fff;border:2px solid #0005;box-shadow:0 1px 4px #0004}
+.cprev{display:flex;align-items:center;gap:10px;margin-top:8px}
+.sw.big{width:44px;height:44px;border-radius:10px}
+.cprev .arrow{color:var(--mute)}
+.near{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.near button{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:6px;cursor:pointer;font-size:12px;text-align:left;min-height:52px;line-height:1.3}
+.near button i{width:30px;height:30px;border-radius:7px;flex:none;box-shadow:inset 0 0 0 1px #0002}
 dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:14px}
 dt{color:var(--mute)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
 </style>
@@ -173,7 +184,22 @@ dt{color:var(--mute)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
     <div class="card2">
       <h3>칠할 색 <small>번호 = AMS 필라멘트 슬롯</small></h3>
       <div class="slots" id="slots"></div>
-      <p class="hint">줄무늬 칸은 지우개예요. 칠한 색을 지우면 객체 기본 필라멘트로 돌아갑니다.</p>
+      <div class="row2"><button class="btn sm pri" id="bSlotAdd">원하는 색 고르기</button><button class="btn sm" id="bSlotColor">선택한 칸 색 바꾸기</button></div>
+      <p class="hint">원하는 색을 고르면 그 색이 필라멘트 슬롯으로 자동 추가되고, 칠한 부분은 저장할 때 그 슬롯 번호로 들어가요. 줄무늬 칸은 지우개예요.</p>
+    </div>
+    <div class="card2" id="pickCard" hidden>
+      <h3 id="pickT">색 고르기</h3>
+      <div class="seg" id="segLine"><button data-v="custom" class="on">원하는 색</button><button data-v="Basic">PLA Basic</button><button data-v="Matte">PLA Matte</button></div>
+      <div id="custom">
+        <div class="svw"><canvas id="svC"></canvas><i id="svDot"></i></div>
+        <input type="range" id="hueR" class="hue" min="0" max="360" step="1" aria-label="색상">
+        <div class="cprev"><span class="sw big" id="cOld" title="지금 색"></span><span class="arrow">→</span><span class="sw big" id="cNew" title="고른 색"></span>
+          <div style="flex:1"><label class="hint" style="margin:0">색 코드</label><input type="text" id="hexIn" maxlength="7" style="text-align:left"></div></div>
+        <p class="hint" style="margin-top:10px">가장 비슷한 Bambu 필라멘트 <small>(눌러서 그 색으로)</small></p>
+        <div class="near" id="near"></div>
+      </div>
+      <div class="pick" id="pick" hidden></div>
+      <div class="row2"><button class="btn sm" id="bPickX">닫기</button><button class="btn sm" id="bEditSlot" hidden>칸 색 바꾸기</button><button class="btn sm pri" id="bHex">이 색으로 칠하기</button></div>
     </div>
     <div class="card2">
       <h3>붓</h3>
@@ -246,14 +272,8 @@ dt{color:var(--mute)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
     <div class="card2">
       <h3>필라멘트 슬롯 <small id="filSrc"></small></h3>
       <div class="flist" id="flist"></div>
-      <div class="row2"><button class="btn sm" id="bAddSlot">슬롯 추가</button></div>
+      <div class="row2"><button class="btn sm" id="bAddSlot">원하는 색 추가</button></div>
       <p class="hint">색을 바꾸면 저장할 때 프로젝트의 필라멘트 색과 플러시 양에 반영돼요. 추가한 슬롯은 마지막 PLA 슬롯의 재질 설정을 복사하고, 목록에서 PLA Basic/Matte 색을 고르면 그 재질의 공식 설정이 들어가요.</p>
-    </div>
-    <div class="card2" id="pickCard" hidden>
-      <h3 id="pickT">색 고르기</h3>
-      <div class="seg" id="segLine"><button data-v="Basic" class="on">PLA Basic</button><button data-v="Matte">PLA Matte</button></div>
-      <div class="pick" id="pick"></div>
-      <div class="grid3" style="margin-top:10px"><div style="grid-column:span 2"><label>직접 입력 (#RRGGBB)</label><input type="text" id="hexIn" maxlength="7" style="text-align:left"></div><button class="btn sm" id="bHex">적용</button></div>
     </div>
   </div>
 
