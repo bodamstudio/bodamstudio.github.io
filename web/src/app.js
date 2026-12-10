@@ -1068,7 +1068,7 @@ async function buildBlobInner(quiet, busy) {
 const baseName = () => ((S.proj && S.proj.name) || 'model').replace(/\.3mf$/i, '').replace(/[^\p{L}\p{N} ._-]+/gu, '_').trim() || 'model';
 async function save() {
   if (!S.proj) return;
-  try { const blob = await buildBlob(); await deliver(blob, baseName() + '_수정.3mf'); }
+  try { const blob = await buildBlob(); const r = await deliver(blob, baseName() + '_수정.3mf'); if (r === true) setTimeout(askDeleteAuto, 900); }
   catch (e) { console.error(e); busy(0); toast('저장 실패: ' + (e.message || e), 5000); }
 }
 const APP = window.Android || null;
@@ -1081,19 +1081,19 @@ async function deliver(blob, name) {
       const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(blob.slice(o, o + CH)); });
       APP.saveChunk(b64); $('busyB').style.width = (Math.min(1, (o + CH) / blob.size) * 100).toFixed(0) + '%';
     }
-    busy(0); APP.saveEnd(); return;
+    busy(0); APP.saveEnd(); return 'app';
   }
   if (DL) {
-    try { await DL.save({ filename: name, data: blob }); toast('저장했어요', 2000); return; }
+    try { await DL.save({ filename: name, data: blob }); toast('저장했어요', 2000); return true; }
     catch (e) {
       if (e && e.code === 'rejected_extension') {
-        try { await DL.save({ filename: name + '.zip', data: blob }); toast('저장했어요. 이 화면에서는 .3mf 저장이 막혀 있어 끝의 .zip 을 지우고 쓰세요.', 6000); return; } catch (e2) { if (e2 && e2.code === 'declined') return; }
-      } else if (e && e.code === 'declined') return;
+        try { await DL.save({ filename: name + '.zip', data: blob }); toast('저장했어요. 이 화면에서는 .3mf 저장이 막혀 있어 끝의 .zip 을 지우고 쓰세요.', 6000); return true; } catch (e2) { if (e2 && e2.code === 'declined') return false; }
+      } else if (e && e.code === 'declined') return false;
     }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  toast('저장했어요', 2000);
+  toast('저장했어요', 2000); return true;
 }
 // ---------------- 모양 엔진 (Manifold: 합치기·빼기, 항상 닫힌 모양) ----------------
 let MF = null;
@@ -1638,15 +1638,85 @@ $('texGo').onclick = async () => {
     await openMeshAsProject({ pos, idx: r.idx }, nm, { slots, paint: Uint8Array.from(paint) });
   } catch (e) { busy(0); console.error(e); toast('변환 실패: ' + (e.message || e), 4000); }
 };
-// ---- 3) AI에게 말로 (Claude API) ----
-const aiKey = () => { try { return localStorage.getItem('bodam-ai-key') || ''; } catch (e) { return ''; } };
-const aiModel = () => { try { return localStorage.getItem('bodam-ai-model') || 'claude-sonnet-5-5'; } catch (e) { return 'claude-sonnet-5-5'; } };
+// ---- 3) 어시스턴트 (ChatGPT · Gemini · Claude API) ----
+const PROV = {
+  openai: { name: 'ChatGPT', ph: 'sk-...', re: /^sk-/, site: 'platform.openai.com → API keys', note: 'ChatGPT 유료 구독과 API 요금은 따로예요. OpenAI API 계정에 결제 수단이나 크레딧이 있어야 해요.',
+    models: [['chat-latest', 'ChatGPT 최신 모델 (추천)']] },
+  gemini: { name: 'Gemini', ph: 'AIza...', re: /^AIza/, site: 'aistudio.google.com → Get API key', note: 'Google 계정만 있으면 무료 한도 안에서 쓸 수 있어요 (무료 한도에서는 보낸 내용이 Google 품질 개선에 쓰일 수 있어요).',
+    models: [['gemini-flash-latest', 'Gemini Flash 최신 (추천·무료 한도)'], ['gemini-pro-latest', 'Gemini Pro 최신 (더 정확)']] },
+  claude: { name: 'Claude', ph: 'sk-ant-...', re: /^sk-ant-/, site: 'console.anthropic.com → API Keys', note: 'Claude 유료 구독과 API 요금은 따로예요. Anthropic 콘솔에 크레딧이 있어야 해요.',
+    models: [['claude-sonnet-5-5', 'Claude Sonnet 5.5 (추천)'], ['claude-opus-5-5', 'Claude Opus 5.5 (더 정확·비쌈)'], ['claude-haiku-5-5', 'Claude Haiku 5.5 (빠름·저렴)']] }
+};
+const AIC = (() => { let c = {}; try { c = JSON.parse(localStorage.getItem('bodam-ai') || '{}'); } catch (e) {} c.keys = c.keys || {}; c.models = c.models || {};
+  try { const old = localStorage.getItem('bodam-ai-key'); if (old && !c.keys.claude) { c.keys.claude = old; c.models.claude = localStorage.getItem('bodam-ai-model') || 'claude-sonnet-5-5'; c.use = c.use || 'claude'; localStorage.removeItem('bodam-ai-key'); localStorage.removeItem('bodam-ai-model'); } } catch (e) {}
+  c.use = c.use || ''; return c; })();
+const aiSaveCfg = () => { try { localStorage.setItem('bodam-ai', JSON.stringify(AIC)); } catch (e) {} };
+let aiEdit = AIC.use || 'gemini';
+const aiModelOf = p => AIC.models[p] || PROV[p].models[0][0];
+const aiKey = () => AIC.use ? AIC.keys[AIC.use] || '' : '';
 function aiStateUI() {
-  const k = aiKey(); $('aiState').textContent = k ? '연결됨 (' + k.slice(0, 10) + '…)' : '연결 안 됨';
-  $('apAINoKey').hidden = !!k; $('aiModel').value = aiModel();
+  const P = PROV[aiEdit], k = AIC.keys[aiEdit];
+  $('aiKey').placeholder = k ? '저장됨 (' + k.slice(0, 8) + '…) — 바꾸려면 새 키 입력' : P.ph;
+  $('aiProvHint').textContent = '키 만드는 곳: ' + P.site + '. ' + P.note;
+  const sel = $('aiModel'), cur = aiModelOf(aiEdit); sel.innerHTML = '';
+  for (const [v, t] of P.models) sel.add(new Option(t, v));
+  sel.add(new Option('직접 입력…', '__custom'));
+  const known = P.models.some(m => m[0] === cur); sel.value = known ? cur : '__custom';
+  $('aiModelX').hidden = known; if (!known) $('aiModelX').value = cur;
+  $('segAiProv').querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.v === aiEdit); b.classList.toggle('has', !!AIC.keys[b.dataset.v]); });
+  const u = AIC.use && AIC.keys[AIC.use];
+  $('aiState').textContent = u ? PROV[AIC.use].name + ' 사용 중' : '연결 안 됨';
+  $('bAiUse').disabled = !k || AIC.use === aiEdit; $('bAiUse').textContent = AIC.use === aiEdit && k ? '지금 쓰는 AI' : '이 AI로 쓰기';
+  $('bAiDel').disabled = !k;
+  if ($('apAINoKey')) $('apAINoKey').hidden = !!u;
+  if ($('apAIWho')) $('apAIWho').textContent = u ? PROV[AIC.use].name + ' · ' + aiModelOf(AIC.use) : '';
 }
-$('bAiSave').onclick = () => { const k = $('aiKey').value.trim(); if (k && !/^sk-ant-/.test(k)) return toast('Anthropic API 키는 sk-ant- 로 시작해요', 3000); try { if (k) localStorage.setItem('bodam-ai-key', k); localStorage.setItem('bodam-ai-model', $('aiModel').value); } catch (e) {} $('aiKey').value = ''; aiStateUI(); toast(k ? 'AI를 연결했어요 (이 기기에만 저장)' : 'AI 모델을 바꿨어요', 2200); };
-$('bAiDel').onclick = () => { try { localStorage.removeItem('bodam-ai-key'); } catch (e) {} aiStateUI(); toast('AI 키를 지웠어요', 1800); };
+$('segAiProv').onclick = e => { const b = e.target.closest('button'); if (!b) return; aiEdit = b.dataset.v; $('aiKey').value = ''; aiStateUI(); };
+$('aiModel').onchange = () => { $('aiModelX').hidden = $('aiModel').value !== '__custom'; if (!$('aiModelX').hidden) $('aiModelX').focus(); };
+$('bAiSave').onclick = () => {
+  const P = PROV[aiEdit], k = $('aiKey').value.trim();
+  if (k && !P.re.test(k)) return toast(P.name + ' API 키는 ' + P.ph.replace('...', '') + ' 로 시작해요', 3000);
+  if (!k && !AIC.keys[aiEdit]) return toast(P.name + ' API 키를 넣어 주세요', 2500);
+  let m = $('aiModel').value; if (m === '__custom') { m = $('aiModelX').value.trim(); if (!m) return toast('모델 이름을 적어 주세요', 2500); }
+  if (k) AIC.keys[aiEdit] = k; AIC.models[aiEdit] = m; AIC.use = aiEdit; aiSaveCfg(); $('aiKey').value = ''; aiStateUI();
+  toast(P.name + '를 연결했어요 (키는 이 기기에만 저장)', 2400);
+};
+$('bAiUse').onclick = () => { if (!AIC.keys[aiEdit]) return; AIC.use = aiEdit; aiSaveCfg(); aiStateUI(); toast(PROV[aiEdit].name + '로 바꿨어요', 1800); };
+$('bAiDel').onclick = () => { delete AIC.keys[aiEdit]; if (AIC.use === aiEdit) AIC.use = Object.keys(AIC.keys).find(p => AIC.keys[p]) || ''; aiSaveCfg(); aiStateUI(); toast(PROV[aiEdit].name + ' 키를 지웠어요', 1800); };
+// 세 AI 공통 호출: 이미지(JPEG base64 배열) + 글 → 답 글
+async function callAI(images, text) {
+  const p = AIC.use, key = aiKey(), model = aiModelOf(p), P = PROV[p];
+  let url, opt;
+  if (p === 'claude') {
+    url = 'https://api.anthropic.com/v1/messages';
+    opt = { headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: { model, max_tokens: 2000, messages: [{ role: 'user', content: [...images.map(d => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d } })), { type: 'text', text }] }] } };
+  } else if (p === 'openai') {
+    url = 'https://api.openai.com/v1/chat/completions';
+    opt = { headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body: { model, max_completion_tokens: 6000, response_format: { type: 'json_object' }, messages: [{ role: 'user', content: [...images.map(d => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + d } })), { type: 'text', text }] }] } };
+  } else {
+    url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
+    opt = { headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
+      body: { contents: [{ role: 'user', parts: [...images.map(d => ({ inline_data: { mime_type: 'image/jpeg', data: d } })), { text }] }], generationConfig: { responseMimeType: 'application/json' } } };
+  }
+  let res;
+  try { res = await fetch(url, { method: 'POST', headers: opt.headers, body: JSON.stringify(opt.body) }); }
+  catch (e) { throw new Error(P.name + '에 연결하지 못했어요. 인터넷 연결을 확인해 주세요'); }
+  const js = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const er = Array.isArray(js) ? (js[0] || {}).error || {} : js.error || {}, m = String(er.message || res.status), code = String(er.code || er.status || er.type || '');
+    if (res.status === 401 || /API_KEY_INVALID|invalid_api_key|authentication/i.test(code + m)) throw new Error(P.name + ' API 키가 맞지 않아요. 설정에서 다시 넣어 주세요');
+    if (/insufficient_quota|credit|billing/i.test(code + m)) throw new Error(P.name + ' API 계정에 크레딧(결제)이 부족해요');
+    if (res.status === 429 || res.status === 529 || res.status === 503) throw new Error(P.name + '가 바쁘거나 사용 한도에 닿았어요. 잠시 뒤 다시 해 주세요');
+    if (res.status === 404 || /model/i.test(m) && /not found|does not exist|not supported/i.test(m)) throw new Error('모델 ‘' + model + '’을 찾지 못했어요. 설정에서 다른 모델을 골라 주세요');
+    throw new Error(P.name + ' 오류: ' + m);
+  }
+  if (p === 'claude') return (js.content || []).map(c => c.text || '').join('');
+  if (p === 'openai') return ((js.choices || [])[0] || {}).message ? js.choices[0].message.content || '' : '';
+  const c0 = (js.candidates || [])[0]; if (!c0) throw new Error('Gemini가 답하지 않았어요' + (js.promptFeedback && js.promptFeedback.blockReason ? ' (' + js.promptFeedback.blockReason + ')' : ''));
+  return ((c0.content || {}).parts || []).map(x => x.text || '').join('');
+}
 $('bApToSet').onclick = () => { $('setModal').hidden = false; setTimeout(() => $('aiKey').focus(), 100); };
 seg('segApDet', () => String(AP.det), v => { AP.det = +v; });
 $('bApRef').onclick = () => $('apRefIn').click();
@@ -1696,7 +1766,7 @@ function shotWithNumbers(M, seg2, cam) {
   return { b64: cv.toDataURL('image/jpeg', 0.85).split(',')[1], visible: [...stat.keys()].filter(k => stat.get(k)[2] >= 80) };
 }
 $('bApAI').onclick = async () => {
-  const key = aiKey(); if (!key) return toast('설정에서 AI를 먼저 연결해 주세요', 3000);
+  if (!aiKey()) return toast('설정에서 AI(ChatGPT·Gemini·Claude)를 먼저 연결해 주세요', 3000);
   if (!APP && window.claude) return toast('이 미리보기 화면에서는 AI를 쓸 수 없어요. 앱이나 PC용 웹(bodamstudio.github.io)에서 써 주세요', 4500);
   const M = S.sel || S.meshes.find(m => m.subtype === 'normal_part'); if (!M) return toast('먼저 모델을 여세요');
   const ask = $('apPrompt').value.trim(); if (!ask) return toast('어떻게 칠할지 적어 주세요 (예: 모자는 빨강)', 3000);
@@ -1716,19 +1786,12 @@ $('bApAI').onclick = async () => {
 요청에 해당하는 조각만 골라서 색을 정해. 요청과 관계없는 조각은 넣지 마. 확실하지 않은 조각은 빼.
 아래 형식의 JSON 하나만 답해 (설명 문장 없이):
 {"assignments":[{"patches":[번호,...],"color":"#RRGGBB","label":"부위 이름"}],"note":"한 줄 설명"}`;
-    const content = [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: s1.b64 } }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: s2.b64 } }];
-    if (AP.ref) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: AP.ref } });
-    content.push({ type: 'text', text });
-    busy(1, 'AI가 부위를 보는 중… (10~30초)', 0.55); await frame();
-    let res;
-    try { res = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body: JSON.stringify({ model: aiModel(), max_tokens: 1500, messages: [{ role: 'user', content }] }) }); }
-    catch (e) { throw new Error('AI에 연결하지 못했어요. 인터넷 연결을 확인해 주세요'); }
-    const js = await res.json().catch(() => ({}));
-    if (!res.ok) { const m = (js.error && js.error.message) || res.status; throw new Error(res.status === 401 ? 'API 키가 맞지 않아요. 설정에서 다시 넣어 주세요' : res.status === 429 || res.status === 529 ? 'AI가 바빠요. 잠시 뒤 다시 해 주세요' : /credit|billing/i.test(m) ? 'Anthropic 계정 크레딧이 부족해요' : 'AI 오류: ' + m); }
-    const out = (js.content || []).map(c => c.text || '').join('');
-    const mjs = out.match(/\{[\s\S]*\}/); if (!mjs) throw new Error('AI 답을 이해하지 못했어요. 요청을 조금 더 구체적으로 적어 주세요');
+    const imgs = [s1.b64, s2.b64]; if (AP.ref) imgs.push(AP.ref);
+    busy(1, PROV[AIC.use].name + '가 부위를 보는 중… (10~40초)', 0.55); await frame();
+    const out = await callAI(imgs, text);
+    const mjs = out.match(/\{[\s\S]*\}/); if (!mjs) throw new Error('답을 이해하지 못했어요. 요청을 조금 더 구체적으로 적어 주세요');
     const ans = JSON.parse(mjs[0]), asg = (ans.assignments || []).filter(a => Array.isArray(a.patches) && /^#?[0-9a-f]{6}$/i.test(a.color || ''));
-    if (!asg.length) throw new Error('AI가 칠할 부위를 찾지 못했어요' + (ans.note ? ': ' + ans.note : ''));
+    if (!asg.length) throw new Error('어시스턴트가 칠할 부위를 찾지 못했어요' + (ans.note ? ': ' + ans.note : ''));
     busy(1, '칠하는 중…', 0.85); await frame();
     beginStroke(M); const used = [];
     for (const a of asg) {
@@ -1738,9 +1801,9 @@ $('bApAI').onclick = async () => {
       const set = new Set(a.patches.map(Number)), list = []; for (let t2 = 0; t2 < sg.labels.length; t2++) if (set.has(sg.labels[t2])) list.push(t2);
       paintTris(M, list, slot); used.push((a.label || '') + '→' + slot + '번');
     }
-    endStroke('AI로 칠하기'); busy(0); renderSlots(); renderFil(); renderInfo();
-    $('apAIMsg').textContent = 'AI: ' + (ans.note || '') + ' (' + used.join(', ') + ')';
-    toast('AI가 칠했어요. 마음에 안 들면 되돌리기를 누르세요', 3500);
+    endStroke('어시스턴트로 칠하기'); busy(0); renderSlots(); renderFil(); renderInfo();
+    $('apAIMsg').textContent = PROV[AIC.use].name + ': ' + (ans.note || '') + ' (' + used.join(', ') + ')';
+    toast('어시스턴트가 칠했어요. 마음에 안 들면 되돌리기를 누르세요', 3500);
   } catch (e) { busy(0); console.error(e); toast(e.message || String(e), 5000); $('apAIMsg').textContent = e.message || String(e); }
 };
 aiStateUI();
@@ -1784,17 +1847,19 @@ $('bSave').onclick = () => {
     { icon: ICO.dev, label: '이 기기에 파일로 저장', sub: baseName() + '_수정.3mf', onclick: () => save() },
     { icon: ICO.cloud, label: '클라우드에 저장', sub: can ? '‘' + cloudName() + '’ 이름으로 (같은 이름은 덮어쓰기)' : '로그인이 필요해요', onclick: () => can ? cloudSaveNow(false) : showTab('cloud') },
     { sep: 1 },
-    { toggle: 1, icon: ICO.auto, label: '클라우드 자동 저장', sub: can ? '고칠 때마다 30초 뒤 자동으로 올려요' : '클라우드에 로그인하면 쓸 수 있어요', checked: autoOn && can, disabled: !can, onchange: v => setAuto(v) }
+    { toggle: 1, icon: ICO.auto, label: '클라우드 자동 저장', sub: can ? '고칠 때마다 30초 뒤 ‘' + autoName() + '.3mf’ 로 올려요' : '클라우드에 로그인하면 쓸 수 있어요', checked: autoOn && can, disabled: !can, onchange: v => setAuto(v) }
   ]);
 };
 // ---------------- 클라우드 자동 저장 ----------------
 let rev = 0, savedRev = 0, autoOn = false, autoT = 0, autoBusy = false;
 try { autoOn = localStorage.getItem('bodam-auto') === '1'; } catch (e) {}
 function bump() { rev++; scheduleAuto(); }
-const cloudName = () => ((S.proj && S.proj.cloud) || ($('cName') && $('cName').value.trim()) || baseName()).replace(/\.3mf$/i, '');
+const AUTOSFX = '(자동저장)';
+const cloudName = () => ((S.proj && S.proj.cloud) || ($('cName') && $('cName').value.trim()) || baseName()).replace(/\.3mf$/i, '').replace(/\s*\(자동저장\)$/, '');
+const autoName = () => cloudName() + AUTOSFX;
 function setAuto(v) {
   autoOn = v; try { localStorage.setItem('bodam-auto', v ? '1' : '0'); } catch (e) {}
-  toast(v ? '자동 저장을 켰어요. ‘' + cloudName() + '’ 이름으로 클라우드에 올려요' : '자동 저장을 껐어요', 2600);
+  toast(v ? '자동 저장을 켰어요. ‘' + autoName() + '.3mf’ 로 클라우드에 따로 올려요' : '자동 저장을 껐어요', 2600);
   autoBadge(); if (v) { rev++; scheduleAuto(2000); }
 }
 function scheduleAuto(ms) {
@@ -1807,24 +1872,43 @@ async function autoRun() {
   if (stroke.on || sculpt.on || $('busy').classList.contains('on') || autoBusy) { scheduleAuto(8000); return; }
   autoBusy = true; autoBadge('저장 중…');
   const r0 = rev;
-  try { await cloudSaveNow(true); savedRev = Math.max(savedRev, r0); autoBadge(); }
+  try { await cloudSaveNow(true, true); savedRev = Math.max(savedRev, r0); autoBadge(); }
   catch (e) { console.error(e); autoBadge('자동 저장 실패'); toast('자동 저장 실패: ' + errKo(e), 3500); }
   finally { autoBusy = false; if (rev !== savedRev) scheduleAuto(); }
 }
-async function cloudSaveNow(quiet) {
-  const name = cloudName(); if (!name) return;
+async function cloudSaveNow(quiet, asAuto) {
+  const name = asAuto ? autoName() : cloudName(); if (!name || name === AUTOSFX) return;
   const r0 = rev;
   try {
     const blob = await buildBlob(quiet);
     if (!quiet) busy(1, '클라우드에 올리는 중…', 0.7);
     await cloudPut(name, blob);
     if (!quiet) busy(0);
-    S.proj.cloud = name; if ($('cName')) $('cName').value = name; savedRev = Math.max(savedRev, r0);
-    lastSaved = new Date(); autoBadge();
-    if (!quiet) { toast('클라우드에 저장했어요: ' + name, 2400); if (curTab === 'cloud') cloudList(); }
+    if (asAuto) S.proj.autoKey = name; else { S.proj.cloud = name; if ($('cName')) $('cName').value = name; }
+    savedRev = Math.max(savedRev, r0); lastSaved = new Date(); autoBadge();
+    if (!quiet) { toast('클라우드에 저장했어요: ' + name, 2400); if (curTab === 'cloud') cloudList(); setTimeout(askDeleteAuto, 900); }
   } catch (e) { if (!quiet) { busy(0); toast('클라우드 저장 실패: ' + errKo(e), 4500); } else throw e; }
 }
 let lastSaved = null;
+// 최종 저장 뒤: 클라우드에 남은 ‘(자동저장)’ 파일을 지울지 묻기
+async function askDeleteAuto() {
+  if (!me || !cloudReady() || !S.proj) return;
+  const name = autoName(), key = keyOf(name), file = key.split('/').pop();
+  let found = false;
+  try { const { data } = await sb.storage.from(BUCKET).list(me.id, { limit: 1000 }); found = (data || []).some(o => o.name === file); } catch (e) {}
+  if (!found) return;
+  $('askT').textContent = '자동 저장 파일 정리';
+  $('askMsg').textContent = '최종 저장을 마쳤어요. 클라우드에 남아 있는 ‘' + name + '.3mf’ 자동 저장 파일을 지울까요?';
+  $('askModal').hidden = false;
+  const ans = await new Promise(res => { $('askYes').onclick = () => res(1); $('askNo').onclick = $('askX').onclick = () => res(0); });
+  $('askModal').hidden = true;
+  if (!ans) return toast('자동 저장 파일을 남겨 뒀어요', 1800);
+  try {
+    const { error } = await sb.storage.from(BUCKET).remove([key]); await removeParts(key); if (error) throw error;
+    if (S.proj.autoKey === name) S.proj.autoKey = null;
+    toast('자동 저장 파일을 지웠어요', 2000); if (curTab === 'cloud') cloudList();
+  } catch (e) { toast('삭제 실패: ' + errKo(e), 3500); }
+}
 function autoBadge(msg) {
   const b = $('autoBadge'); if (!b) return;
   const on = autoOn && !!me && !!S.proj;
@@ -1871,7 +1955,7 @@ async function cloudList() {
   for (const o of files) {
     const row = document.createElement('div'); row.className = 'ci';
     const info = document.createElement('div'), b = document.createElement('b'), sm = document.createElement('small');
-    const nm = nameOf(o); b.textContent = nm;
+    const nm = nameOf(o); b.textContent = nm; if (nm.endsWith(AUTOSFX)) row.classList.add('auto');
     const sz = (o.metadata && o.metadata.size) || 0, dt = new Date(o.updated_at || o.created_at || Date.now());
     sm.textContent = (sz < 2048 ? '큰 파일(나눠 저장)' : (sz / 1048576).toFixed(1) + 'MB') + ' · ' + dt.toLocaleDateString('ko-KR') + ' ' + dt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
     info.append(b, sm);
@@ -1972,7 +2056,7 @@ if (APP) {
     catch (e) { busy(0); toast('열기 실패: ' + (e.message || e), 4000); }
   };
   window.__appOpen = name => { openPending(name); };
-  window.__appSaved = (ok, where) => { toast(ok ? '저장했어요' + (where ? ': ' + where : '') : '저장을 취소했어요', 2600); };
+  window.__appSaved = (ok, where) => { toast(ok ? '저장했어요' + (where ? ': ' + where : '') : '저장을 취소했어요', 2600); if (ok) setTimeout(askDeleteAuto, 900); };
   window.__appBack = () => {
     if (!$('setModal').hidden) { $('setModal').hidden = true; return true; }
     if (!$('panel').hidden) { closePanel(); return true; }
