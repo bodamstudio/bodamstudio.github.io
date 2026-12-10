@@ -16,7 +16,9 @@ except Exception:
     rev = '0'
 build = datetime.date.today().strftime('%Y.%m.%d') + ' · ' + rev
 app = src('app.js').replace('/*CORE*/', core).replace('/*BUILD_INFO*/', build)
-data = open(os.path.join(W, 'bambu_data.json'), encoding='utf-8').read().replace('<', '\\u003c')
+_d = json.load(open(os.path.join(W, 'bambu_data.json'), encoding='utf-8'))
+_d['fil'] = json.load(open(os.path.join(W, 'bambu_filaments.json'), encoding='utf-8'))
+data = json.dumps(_d, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
 bj = open(os.path.join(W, 'bambu.js'), encoding='utf-8').read()
 tj = open(os.path.join(W, 'trace.js'), encoding='utf-8').read()
 wasm = base64.b64encode(open(os.path.join(W, 'vendor', 'manifold.wasm'), 'rb').read()).decode()

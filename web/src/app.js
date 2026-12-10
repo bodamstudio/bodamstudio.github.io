@@ -768,7 +768,7 @@ $('bCut').onclick = () => { const M = S.sel; if (!M) return; doCut(M, S.cutAxis,
 $('bFlat').onclick = () => { const M = S.sel; if (!M) return; const g = $('cGround').checked; $('cGround').checked = true; doCut(M, 2, M.box.mn[2] + 0.3, false, 0, '바닥 평평하게'); $('cGround').checked = g; };
 
 // ---------------- 필라멘트 ----------------
-let pickFor = 0, pickLine = 'Basic';
+let pickFor = 0, pickLine = 'custom', pickMat = 'PLA Basic';
 function renderFil() {
   const el = $('flist'); el.innerHTML = '';
   $('filSrc').textContent = S.proj ? (S.proj.plain ? '프로젝트 설정 없음' : (S.proj.settings.printer_model || '') + ' 프로젝트') : '';
@@ -782,7 +782,38 @@ function renderFil() {
   });
   $('bAddSlot').disabled = S.pal.length >= 16 || !S.proj;
 }
-function colorName(hex) { for (const line of ['Basic', 'Matte']) for (const c of BD.colors[line] || []) if ((c.h || '').toUpperCase() === hex.toUpperCase()) return c.n + (line === 'Matte' ? ' (무광)' : ''); return ''; }
+// Bambu Lab 공식 필라멘트 (Bambu Studio 색상표·X2D 0.4 프로필에서 만든 자료)
+const FIL = BD.fil.types, FILMAT = BD.fil.mats, FILBY = Object.fromEntries(FIL.map(t => [t.t, t]));
+function colorName(hex, line) {
+  hex = hex.toUpperCase();
+  const pref = line && FILBY[line] ? [FILBY[line]] : [];
+  for (const t of pref.concat(FIL)) for (const c of t.colors) if (c.h[0] === hex) return c.n + (t.t === 'PLA Basic' ? '' : ' · ' + t.t);
+  return '';
+}
+const swatchBg = c => c.h.length < 2 ? c.h[0] : c.k === 'g' ? 'linear-gradient(135deg,' + c.h.join(',') + ')' : 'conic-gradient(' + c.h.map((h, i) => h + ' ' + (i * 100 / c.h.length) + '% ' + ((i + 1) * 100 / c.h.length) + '%').join(',') + ')';
+function matInfo(t) {
+  const i = t.info || {}, w = [];
+  if (!t.p) return t.note || '';
+  if (i.nozzle_temperature) w.push('노즐 ' + i.nozzle_temperature + '°C');
+  if (i.hot_plate_temp) w.push('베드 ' + i.hot_plate_temp + '°C');
+  if (+i.required_nozzle_HRC >= 40) w.push('경화강 노즐 필요');
+  if (i.filament_is_support === '1') w.push('서포트 전용');
+  if (/^TPU/.test(t.t) && t.t !== 'TPU for AMS') w.push('AMS 사용 불가 — 외부 스풀');
+  return 'X2D 0.4 노즐 공식 설정 · ' + w.join(' · ');
+}
+(function fillMatSel() {
+  const sel = $('matSel'), groups = {};
+  FIL.forEach(t => { (groups[t.g] = groups[t.g] || []).push(t); });
+  for (const g of ['PLA', 'PETG', 'ABS·ASA', 'TPU', '엔지니어링', '서포트']) {
+    if (!groups[g]) continue;
+    const og = document.createElement('optgroup'); og.label = g;
+    groups[g].forEach(t => { const o = document.createElement('option'); o.value = t.t; o.textContent = t.t + ' (' + t.colors.length + '색)' + (t.p ? '' : ' · 프로필 없음'); og.append(o); });
+    sel.append(og);
+  }
+  sel.value = pickMat;
+  sel.onchange = () => { pickMat = sel.value; renderPick(); };
+  $('colSearch').addEventListener('input', () => renderPick());
+})();
 // mode: 'use' = 고른 색으로 칠하기(없으면 슬롯 자동 추가), 'edit' = 그 칸 색 바꾸기
 let pickMode = 'use';
 function openPick(slot, mode) {
@@ -797,11 +828,13 @@ function openPick(slot, mode) {
 }
 function useColor(hex, line) {
   hex = hex.toUpperCase();
-  let i = S.pal.findIndex(p => p.hex === hex);
+  const want = line && FILBY[line] ? FILBY[line].p : null;
+  let i = S.pal.findIndex(p => p.hex === hex && (!want || p.line === line || p.id === want));
   if (i < 0) {
     if (S.pal.length >= 16) return toast('필라멘트 슬롯은 16개까지예요. 안 쓰는 칸의 색을 바꿔 주세요', 3500);
     const srcP = [...S.pal].reverse().find(p => /^PLA/i.test(p.type)) || S.pal[0] || {};
-    S.pal.push({ hex, type: srcP.type || 'PLA', id: srcP.id || '', line: line || null, added: true }); S.palChanged = true; linByte.clear();
+    const ft = line && FILBY[line] ? FILBY[line] : null;
+    S.pal.push({ hex, type: ft ? (ft.info || {}).filament_type || 'PLA' : srcP.type || 'PLA', id: ft ? ft.p : srcP.id || '', line: line || null, added: true }); S.palChanged = true; linByte.clear();
     i = S.pal.length - 1; toast((i + 1) + '번 필라멘트로 추가했어요. 이제 칠하세요', 2400);
   } else toast((i + 1) + '번 필라멘트와 같은 색이에요. 그 칸으로 칠해요', 2200);
   S.slot = i + 1; renderSlots(); renderFil(); updateCur(); $('pickCard').hidden = true;
@@ -812,14 +845,22 @@ let pickLineShow = () => {};
 pickLineShow = seg('segLine', () => pickLine, v => { pickLine = v; renderPick(); });
 pickLine = 'custom'; pickLineShow();
 function renderPick() {
-  $('custom').hidden = pickLine !== 'custom'; $('pick').hidden = pickLine === 'custom';
-  if (pickLine === 'custom') { drawSV(); return; }
-  const el = $('pick'); el.innerHTML = '';
-  for (const c of BD.colors[pickLine] || []) {
-    const hex = c.h, nm = c.n;
-    const b = document.createElement('button'); const i = document.createElement('i'); i.style.background = hex; b.append(i, nm);
-    b.onclick = () => choose(hex, pickLine); el.append(b);
+  const off = pickLine === 'official';
+  $('custom').hidden = off; $('offi').hidden = !off; $('pick').hidden = !off;
+  if (!off) { drawSV(); return; }
+  const q = $('colSearch').value.trim(), el = $('pick'); el.innerHTML = '';
+  const list = q ? FIL.flatMap(t => t.colors.filter(c => c.n.includes(q)).map(c => [t, c])) : FILBY[pickMat].colors.map(c => [FILBY[pickMat], c]);
+  $('matInfo').textContent = q ? '모든 재질에서 ‘' + q + '’ ' + list.length + '개' : matInfo(FILBY[pickMat]);
+  const curHex = pickFor ? S.pal[pickFor - 1].hex : null;
+  for (const [t, c] of list) {
+    const b = document.createElement('button'), i = document.createElement('i'); i.style.background = swatchBg(c);
+    b.append(i, c.n + (q ? ' · ' + t.t : '')); b.title = t.t + ' · ' + c.n + ' ' + c.h.join(' ');
+    if (curHex && c.h[0] === curHex) b.classList.add('cur');
+    if (!t.p) b.style.opacity = '.55';
+    b.onclick = () => { if (!t.p) toast(t.t + ': ' + (t.note || '프로필 없음') + ' — 색만 바뀌고 재질 설정은 그대로예요', 3500); choose(c.h[0], t.p ? t.t : null); };
+    el.append(b);
   }
+  if (!list.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = '찾는 색이 없어요'; el.append(p); }
 }
 // ---- 원하는 색 고르기 (채도·명도 판 + 색상 막대) ----
 const HSV = { h: 0, s: 0, v: 1 }; let picked = '#FFFFFF', pickedLine = null;
@@ -860,13 +901,13 @@ function lab(hex) {
 }
 function renderNear() {
   const L = lab(picked), list = [];
-  for (const line of ['Basic', 'Matte']) for (const c of BD.colors[line] || []) { const q = lab(c.h); list.push({ c, line, d: Math.hypot(L[0] - q[0], L[1] - q[1], L[2] - q[2]) }); }
+  for (const t of FIL) { if (!t.p) continue; for (const c of t.colors) { if (c.h.length > 1) continue; const q = lab(c.h[0]); list.push({ c, t, d: Math.hypot(L[0] - q[0], L[1] - q[1], L[2] - q[2]) + (/^PLA (Basic|Matte)$/.test(t.t) ? 0 : 1.5) }); } }
   list.sort((a, b) => a.d - b.d);
   const el = $('near'); el.innerHTML = '';
   list.slice(0, 3).forEach(o => {
-    const b = document.createElement('button'), i = document.createElement('i'), t = document.createElement('span');
-    i.style.background = o.c.h; t.textContent = o.c.n + (o.line === 'Matte' ? ' (무광)' : '') + (o.d < 2.5 ? ' · 거의 같음' : ' · 차이 ' + o.d.toFixed(0));
-    b.append(i, t); b.onclick = () => choose(o.c.h, o.line); el.append(b);
+    const b = document.createElement('button'), i = document.createElement('i'), tx = document.createElement('span');
+    i.style.background = o.c.h[0]; tx.textContent = o.c.n + ' · ' + o.t.t + (o.d < 2.5 ? ' · 거의 같음' : '');
+    b.append(i, tx); b.onclick = () => choose(o.c.h[0], o.t.t); el.append(b);
   });
 }
 $('bHex').onclick = () => useColor(picked, pickedLine);
@@ -876,7 +917,7 @@ $('bSlotColor').onclick = () => openPick(S.slot, 'edit');
 $('bSlotAdd').onclick = () => openPick(0, 'use');
 function setSlotColor(slot, hex, line) {
   if (!slot) return;
-  S.pal[slot - 1].hex = hex.toUpperCase(); S.pal[slot - 1].line = line || null; $('cOld').style.background = S.pal[slot - 1].hex; S.palChanged = true; linByte.clear();
+  S.pal[slot - 1].hex = hex.toUpperCase(); S.pal[slot - 1].line = line || null; if (line && FILBY[line]) { S.pal[slot - 1].type = (FILBY[line].info || {}).filament_type || S.pal[slot - 1].type; S.pal[slot - 1].id = FILBY[line].p || S.pal[slot - 1].id; } $('cOld').style.background = S.pal[slot - 1].hex; S.palChanged = true; linByte.clear();
   for (const M of S.meshes) recolor(M);
   renderSlots(); renderFil(); renderInfo(); $('pickCard').hidden = true; toast(slot + '번 칸 색을 바꿨어요', 1600);
 }
@@ -971,19 +1012,20 @@ async function save() {
       const n0 = c.filament_colour.length;
       let src = 1; (c.filament_type || []).forEach((t, i) => { if (i < n0 && /^PLA/i.test(t)) src = i + 1; });
       extendSlots(c, S.pal.length, src, BD.filkeys);
-      // 목록에서 PLA Basic/Matte 색을 고른 PLA 슬롯은 그 재질의 공식 프로필 값으로 (구조 값은 건드리지 않음)
+      // 공식 필라멘트를 고른 칸: 실제 Bambu Studio 가 내보낸 PLA Basic 값 위에 그 재질의 X2D 0.4 공식 프로필 차이만 덮어씀
       const n = S.pal.length;
+      const put = (k, v, i) => {
+        if (k === 'filament_extruder_variant' || k === 'filament_self_index' || !Array.isArray(c[k]) || c[k].length % n) return;
+        const per = c[k].length / n;
+        if (per === v.length) for (let j = 0; j < per; j++) c[k][i * per + j] = v[j];
+        else if (v.length === 1) for (let j = 0; j < per; j++) c[k][i * per + j] = v[0];
+        else if (per === 1) c[k][i] = v[0];
+      };
       S.pal.forEach((p, i) => {
-        if (!p.line || !BD.materials[p.line] || !/^PLA/i.test((c.filament_type || [])[i] || '')) return;
-        const m = BD.materials[p.line];
-        for (const k of Object.keys(m)) {
-          if (k === 'filament_extruder_variant' || k === 'filament_self_index' || !Array.isArray(c[k]) || c[k].length % n) continue;
-          const per = c[k].length / n, v = m[k];
-          if (per === v.length) for (let j = 0; j < per; j++) c[k][i * per + j] = v[j];
-          else if (per === 1 && v.length === 1) c[k][i] = v[0];
-        }
-      });
-      const alpha = h => h.replace('#', '').length > 6;
+        if (!p.line || !FILMAT[p.line]) return;
+        const baseM = BD.materials.Basic; for (const k of Object.keys(baseM)) put(k, baseM[k], i);
+        const m = FILMAT[p.line]; for (const k of Object.keys(m)) put(k, m[k], i);
+      });      const alpha = h => h.replace('#', '').length > 6;
       c.filament_colour = S.pal.map((p, i) => p.hex + (alpha(P.settings.filament_colour[0] || '') ? 'FF' : ''));
       if (Array.isArray(c.filament_multi_colour) && c.filament_multi_colour.length === S.pal.length) c.filament_multi_colour = c.filament_colour.slice();
       rebuildFlush(c, oldHex, BP.flush);
