@@ -1362,9 +1362,10 @@ let sb = null, me = null;
 const inArtifact = !APP && !!window.claude;
 function cloudReady() { return !!(CLOUD.url && CLOUD.key && window.supabase && !inArtifact); }
 function cloudView() {
+  document.querySelectorAll('.pcweb').forEach(e => e.hidden = /github\.io$/.test(location.hostname));
   const ok = cloudReady();
   $('cloudOff').hidden = ok; $('cloudLogin').hidden = !ok || !!me; $('cloudIn').hidden = !ok || !me;
-  if (!ok) $('cloudOffMsg').textContent = inArtifact ? '이 미리보기 화면은 외부 연결이 막혀 있어요. 클라우드는 Bodam Studio 앱이나 PC용 웹 주소(alpacahyunwoo.github.io/3mf-editor)에서 써요.' : '클라우드 연결 정보가 아직 들어가지 않았어요. 개발자가 Supabase 설정을 마치면 바로 쓸 수 있어요.';
+  if (!ok) $('cloudOffMsg').textContent = inArtifact ? '이 미리보기 화면은 외부 연결이 막혀 있어요. 클라우드는 Bodam Studio 앱이나 PC용 웹 주소(alpacahyunwoo.github.io/3mf-editor)에서 써요.' : (CLOUD.url && CLOUD.key ? '클라우드 연결을 불러오지 못했어요. 인터넷 연결을 확인한 뒤 앱을 다시 열어 주세요.' : '클라우드 연결 정보가 아직 들어가지 않았어요.');
   if (me) { $('cWho').textContent = (me.email || '로그인됨') + (isAdmin() ? ' · 관리자(용량 제한 없음)' : ''); $('bCloudSave').disabled = !S.proj; if (!$('cName').value && S.proj) $('cName').value = baseName(); }
 }
 const enc64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -1487,6 +1488,7 @@ $('cloudIn2').onchange = async () => {
   }
   busy(0); if (ok) { toast(ok + '개 파일을 올렸어요', 2000); cloudList(); }
 };
+document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('주소를 복사했어요', 1600); } catch (e) { toast('복사가 안 되면 주소를 길게 눌러 복사하세요', 2600); } });
 cloudInit().catch(e => { console.error(e); cloudView(); });
 // ---------------- 안드로이드 앱 연동 ----------------
 if (APP) {

@@ -210,6 +210,7 @@ select{text-align:left}
 .stat i{width:14px;height:14px;border-radius:50%;display:block}
 .why{margin:0;padding-left:18px;font-size:14px}.why li{margin:0 0 8px}.why b{font-weight:700}
 .card2 h3 .rec{font-size:12px;color:var(--acc);border:0;background:none;text-decoration:underline;cursor:pointer;padding:6px 0}
+.urlrow{display:flex;align-items:center;gap:10px;justify-content:space-between;background:var(--soft);border-radius:12px;padding:8px 8px 8px 12px}.urlrow a{color:var(--acc);font-weight:700;font-size:14px;overflow-wrap:anywhere}
 .acct{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}.acct span{overflow:hidden;text-overflow:ellipsis}
 .clist .ci{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
 .clist .ci b{font-weight:500;font-size:14px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.clist .ci small{color:var(--mute);font-size:12px}
@@ -412,6 +413,11 @@ input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;b
         <div class="clist" id="cList"></div>
       </div>
     </div>
+    <div class="card2 pcweb">
+      <h3>PC에서 올리기·작업하기</h3>
+      <p class="hint" style="margin:0 0 8px">PC 인터넷 창에서 아래 주소로 들어가 같은 계정으로 로그인하면, PC에 있는 3MF·STL·OBJ를 바로 클라우드에 올리고 태블릿에서 이어서 작업할 수 있어요.</p>
+      <div class="urlrow"><a href="https://alpacahyunwoo.github.io/3mf-editor/" target="_blank" rel="noopener">alpacahyunwoo.github.io/3mf-editor</a><button class="btn sm" data-copy="https://alpacahyunwoo.github.io/3mf-editor/">주소 복사</button></div>
+    </div>
   </div>
   <div class="pane" id="p-info" hidden>
     <div class="card2"><h3>Bambu Lab에 맞춘 점</h3>
@@ -453,6 +459,7 @@ input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;b
     </div>
     <div class="group">
       <div class="row"><span>개발</span><b>보담보담 · Bodam Studio</b></div>
+      <div class="row"><span>PC용 웹</span><a href="https://alpacahyunwoo.github.io/3mf-editor/" target="_blank" rel="noopener">alpacahyunwoo.github.io/3mf-editor</a></div>
       <div class="row"><span>소스·업데이트</span><a href="https://github.com/alpacahyunwoo/3mf-editor" target="_blank" rel="noopener">github.com/alpacahyunwoo/3mf-editor</a></div>
       <div class="row"><span>문의</span><b>보담보담 (<a href="mailto:bodamstudio.0224@gmail.com">bodamstudio.0224@gmail.com</a>)</b></div>
     </div>
