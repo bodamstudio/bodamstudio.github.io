@@ -1,5 +1,6 @@
 """편집기 HTML 만들기.
-python3 web/build.py          → dist/index.html (온라인 페이지용, 라이브러리는 CDN)
+python3 web/build.py          → dist/index.html (미리보기용, 라이브러리는 CDN)
+python3 web/build.py pages    → site/ (PC용 웹 GitHub Pages: 아이콘·홈 화면 설치 정보 포함)
 python3 web/build.py app      → android/app/src/main/assets/www/ (앱용, 라이브러리 내장 → 오프라인 동작)
 """
 import base64, datetime, json, os, shutil, subprocess, sys
@@ -22,7 +23,11 @@ data = json.dumps(_d, ensure_ascii=False, separators=(',', ':')).replace('<', '\
 bj = open(os.path.join(W, 'bambu.js'), encoding='utf-8').read()
 tj = open(os.path.join(W, 'trace.js'), encoding='utf-8').read()
 wasm = base64.b64encode(open(os.path.join(W, 'vendor', 'manifold.wasm'), 'rb').read()).decode()
-page = (src('page.html').replace('/*BAMBU_JS*/', bj).replace('/*TRACE_JS*/', tj)
+import urllib.parse
+IC = os.path.join(W, 'icons')
+fav_svg = 'data:image/svg+xml,' + urllib.parse.quote(open(os.path.join(IC, 'favicon.svg'), encoding='utf-8').read(), safe=' =:/,.-')
+b64png = lambda n: 'data:image/png;base64,' + base64.b64encode(open(os.path.join(IC, n), 'rb').read()).decode()
+page = (src('page.html').replace('/*FAV_SVG*/', fav_svg).replace('/*FAV_PNG*/', b64png('fav32.png')).replace('/*TOUCH_PNG*/', b64png('touch180.png')).replace('/*BAMBU_JS*/', bj).replace('/*TRACE_JS*/', tj)
         .replace('/*BAMBU_DATA*/', data).replace('/*MANIFOLD_WASM*/', wasm).replace('/*CLOUD_CFG*/', open(os.path.join(W, 'cloud.json'), encoding='utf-8').read().strip()).replace('/*APP_JS*/', app))
 
 CDN = {
@@ -47,6 +52,13 @@ if mode == 'app':
         page = page.replace(a, b)
     page = page.replace('<link rel="preconnect" href="https://fonts.googleapis.com">', '')
     page = page.replace('<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">', '')
+elif mode == 'pages':
+    out = os.path.join(ROOT, 'site')
+    os.makedirs(out, exist_ok=True)
+    for n in ['manifest.webmanifest', 'icon192.png', 'icon512.png', 'favicon.svg']:
+        shutil.copy(os.path.join(IC, n), os.path.join(out, n))
+    page = page.replace('<!--MANIFEST-->', '<link rel="manifest" href="manifest.webmanifest">')
+    open(os.path.join(out, '.nojekyll'), 'w').close()
 else:
     out = os.path.join(ROOT, 'dist')
     os.makedirs(out, exist_ok=True)

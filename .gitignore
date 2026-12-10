@@ -9,3 +9,4 @@ android/app/src/main/assets/www/
 *.keystore
 dist/
 node_modules/
+site/

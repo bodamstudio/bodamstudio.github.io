@@ -26,8 +26,7 @@ jobs:
           fetch-depth: 0
       - name: 웹 페이지 만들기
         run: |
-          python3 web/build.py
-          mkdir -p site && cp dist/index.html site/index.html && touch site/.nojekyll
+          python3 web/build.py pages
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with:

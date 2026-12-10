@@ -1,0 +1,17 @@
+{
+  "name": "Bodam Studio",
+  "short_name": "Bodam Studio",
+  "description": "Bambu Lab 전용 태블릿 스튜디오 — 3MF 색칠·새기기·수정",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F8F2E8",
+  "theme_color": "#FFFDF8",
+  "icons": [
+    { "src": "icon192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
