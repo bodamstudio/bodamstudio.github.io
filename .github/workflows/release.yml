@@ -3,7 +3,7 @@ name: APK 빌드·배포
 on:
   push:
     branches: [main]
-    paths-ignore: ['README.md', 'dist/**']
+    paths-ignore: ['README.md']
   workflow_dispatch:
 
 permissions:

@@ -118,6 +118,7 @@ fileIn.onchange = () => { const f = fileIn.files[0]; fileIn.value = ''; if (f) o
 view.addEventListener('dragover', e => { e.preventDefault(); view.classList.add('drop'); });
 view.addEventListener('dragleave', () => view.classList.remove('drop'));
 view.addEventListener('drop', e => { e.preventDefault(); view.classList.remove('drop'); const f = e.dataTransfer.files[0]; if (f) openFile(f); });
+$('bCloudOpen').onclick = () => showTab('cloud');
 $('bSample').onclick = () => openMeshAsProject(samplePebble(), '연습용 모델');
 
 async function openFile(f) {
@@ -335,7 +336,7 @@ function updateCur() {
 $('curSw').onclick = () => openPick(0, 'use');
 
 // ---------------- 탭 ----------------
-const PANES = { paint: '색칠', shape: '모양 수정', carve: '새기기·구멍', fil: '필라멘트', info: '정보' };
+const PANES = { paint: '색칠', shape: '모양 수정', carve: '새기기·구멍', fil: '필라멘트', cloud: '클라우드', info: '정보' };
 let curTab = null;
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => (curTab === b.dataset.tab && !$('panel').hidden) ? closePanel() : showTab(b.dataset.tab));
 function showTab(t) {
@@ -345,6 +346,7 @@ function showTab(t) {
   cutPlane.visible = t === 'shape' && !!S.sel; if (cutPlane.visible) updateCutPlane();
   if (t === 'carve') carveShow(); else carveHide();
   if (t === 'shape') renderMergeSel();
+  if (t === 'cloud') { cloudView(); if (me) cloudList(); }
   need = true;
 }
 function closePanel() {
@@ -949,8 +951,7 @@ function renderInfo() {
 let DL = null;
 try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { DL = d; }).catch(() => {}); } catch (e) {}
 $('bSave').onclick = () => save();
-async function save() {
-  if (!S.proj) return;
+async function buildBlob() {
   if (stroke.on) endStroke(); if (sculpt.on) endSculpt();
   const P = S.proj, zip = P.zip;
   try {
@@ -1036,9 +1037,14 @@ async function save() {
     busy(1, '압축하는 중…', 0.55); await frame();
     const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } }, m => { $('busyB').style.width = (55 + m.percent * 0.43).toFixed(0) + '%'; });
     busy(0);
-    const base = (P.name || 'model').replace(/\.3mf$/i, '').replace(/[^\p{L}\p{N} ._-]+/gu, '_').trim() || 'model';
-    await deliver(blob, base + '_수정.3mf');
-  } catch (e) { console.error(e); busy(0); toast('저장 실패: ' + (e.message || e), 5000); }
+    return blob;
+  } catch (e) { busy(0); throw e; }
+}
+const baseName = () => ((S.proj && S.proj.name) || 'model').replace(/\.3mf$/i, '').replace(/[^\p{L}\p{N} ._-]+/gu, '_').trim() || 'model';
+async function save() {
+  if (!S.proj) return;
+  try { const blob = await buildBlob(); await deliver(blob, baseName() + '_수정.3mf'); }
+  catch (e) { console.error(e); busy(0); toast('저장 실패: ' + (e.message || e), 5000); }
 }
 const APP = window.Android || null;
 async function deliver(blob, name) {
@@ -1347,6 +1353,101 @@ $('bSimp').onclick = async () => {
   } catch (e) { busy(0); console.error(e); toast('면 줄이기 실패: ' + (e.message || e), 4000); }
 };
 
+
+// ---------------- 클라우드 (Supabase: 이메일 로그인 + 내 파일 보관함) ----------------
+const CLOUD = (() => { try { return JSON.parse($('cloudCfg').textContent); } catch (e) { return {}; } })();
+const BUCKET = 'models', MAXB = 50 * 1024 * 1024;
+let sb = null, me = null;
+const inArtifact = !APP && !!window.claude;
+function cloudReady() { return !!(CLOUD.url && CLOUD.key && window.supabase && !inArtifact); }
+function cloudView() {
+  const ok = cloudReady();
+  $('cloudOff').hidden = ok; $('cloudLogin').hidden = !ok || !!me; $('cloudIn').hidden = !ok || !me;
+  if (!ok) $('cloudOffMsg').textContent = inArtifact ? '이 미리보기 화면은 외부 연결이 막혀 있어요. 클라우드는 Bodam Studio 앱이나 PC용 웹 주소(alpacahyunwoo.github.io/3mf-editor)에서 써요.' : '클라우드 연결 정보가 아직 들어가지 않았어요. 개발자가 Supabase 설정을 마치면 바로 쓸 수 있어요.';
+  if (me) { $('cWho').textContent = me.email || '로그인됨'; $('bCloudSave').disabled = !S.proj; if (!$('cName').value && S.proj) $('cName').value = baseName(); }
+}
+const enc64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const dec64 = s => { try { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0))); } catch (e) { return s; } };
+const keyOf = name => me.id + '/' + enc64(name) + '.3mf';
+const nameOf = obj => dec64(obj.name.replace(/\.3mf$/, ''));
+const errKo = e => { const m = (e && (e.message || e.error_description || e.msg)) || String(e); if (/Invalid login/i.test(m)) return '이메일이나 비밀번호가 맞지 않아요'; if (/already registered/i.test(m)) return '이미 가입된 이메일이에요. 로그인해 주세요'; if (/Email not confirmed/i.test(m)) return '가입 확인 메일의 링크를 먼저 눌러 주세요'; if (/Password should be/i.test(m)) return '비밀번호는 6자 이상이어야 해요'; if (/Failed to fetch|NetworkError/i.test(m)) return '인터넷 연결을 확인해 주세요'; if (/exceeded|too large|Payload/i.test(m)) return '파일이 너무 커요 (50MB까지)'; return m; };
+async function cloudInit() {
+  if (!cloudReady()) { cloudView(); return; }
+  sb = window.supabase.createClient(CLOUD.url, CLOUD.key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'bodam-cloud' } });
+  const { data } = await sb.auth.getSession(); me = data && data.session ? data.session.user : null;
+  sb.auth.onAuthStateChange((ev, session) => { me = session ? session.user : null; cloudView(); if (me && curTab === 'cloud') cloudList(); });
+  cloudView();
+}
+async function cloudList() {
+  if (!me) return;
+  const el = $('cList'); el.innerHTML = '<p class="hint">불러오는 중…</p>';
+  const { data, error } = await sb.storage.from(BUCKET).list(me.id, { limit: 1000, sortBy: { column: 'updated_at', order: 'desc' } });
+  el.innerHTML = '';
+  if (error) { el.innerHTML = ''; const p = document.createElement('p'); p.className = 'hint warn'; p.textContent = '목록을 못 불러왔어요: ' + errKo(error); el.append(p); return; }
+  const files = (data || []).filter(o => o.name && o.name.endsWith('.3mf'));
+  $('cCount').textContent = files.length + '개';
+  if (!files.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = '아직 저장한 파일이 없어요.'; el.append(p); return; }
+  for (const o of files) {
+    const row = document.createElement('div'); row.className = 'ci';
+    const info = document.createElement('div'), b = document.createElement('b'), sm = document.createElement('small');
+    const nm = nameOf(o); b.textContent = nm;
+    const sz = (o.metadata && o.metadata.size) || 0, dt = new Date(o.updated_at || o.created_at || Date.now());
+    sm.textContent = (sz / 1048576).toFixed(1) + 'MB · ' + dt.toLocaleDateString('ko-KR') + ' ' + dt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+    info.append(b, sm);
+    const op = document.createElement('button'); op.className = 'btn sm pri'; op.textContent = '열기'; op.onclick = () => cloudOpen(o, nm);
+    const del = document.createElement('button'); del.className = 'btn sm'; del.textContent = '삭제';
+    del.onclick = async () => {
+      if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = '정말 삭제'; setTimeout(() => { del.dataset.sure = ''; del.textContent = '삭제'; }, 3000); return; }
+      const { error: e2 } = await sb.storage.from(BUCKET).remove([me.id + '/' + o.name]); if (e2) return toast('삭제 실패: ' + errKo(e2), 3500); toast('삭제했어요', 1600); cloudList();
+    };
+    row.append(info, op, del); el.append(row);
+  }
+}
+async function cloudOpen(o, nm) {
+  busy(1, '클라우드에서 받는 중…', 0.2); await frame();
+  const { data, error } = await sb.storage.from(BUCKET).download(me.id + '/' + o.name);
+  busy(0);
+  if (error) return toast('받기 실패: ' + errKo(error), 3500);
+  await openFile(new File([data], nm + '.3mf'));
+  if (S.proj) { S.proj.name = nm; S.proj.cloud = nm; $('cName').value = nm; }
+  closePanel(); toast('클라우드에서 열었어요: ' + nm, 2000);
+}
+async function cloudPut(name, blob) {
+  if (blob.size > MAXB) throw new Error('파일이 ' + (blob.size / 1048576).toFixed(0) + 'MB라 클라우드 한도(50MB)를 넘어요. 면 줄이기로 가볍게 만들어 보세요');
+  const { error } = await sb.storage.from(BUCKET).upload(keyOf(name), blob, { upsert: true, contentType: 'application/octet-stream', cacheControl: '0' });
+  if (error) throw error;
+}
+$('bSignIn').onclick = async () => {
+  const email = $('cEmail').value.trim(), password = $('cPass').value; if (!email || !password) return toast('이메일과 비밀번호를 넣어 주세요');
+  $('cloudMsg').textContent = '로그인 중…';
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  $('cloudMsg').textContent = error ? errKo(error) : '로그인했어요'; if (!error) { $('cPass').value = ''; cloudList(); }
+};
+$('bSignUp').onclick = async () => {
+  const email = $('cEmail').value.trim(), password = $('cPass').value; if (!email || password.length < 6) return toast('이메일과 6자 이상 비밀번호를 넣어 주세요');
+  $('cloudMsg').textContent = '가입 중…';
+  const { data, error } = await sb.auth.signUp({ email, password });
+  if (error) { $('cloudMsg').textContent = errKo(error); return; }
+  $('cloudMsg').textContent = data.session ? '가입하고 로그인했어요' : '가입했어요. 메일함의 확인 링크를 누른 뒤 로그인해 주세요';
+};
+$('bSignOut').onclick = async () => { await sb.auth.signOut(); me = null; cloudView(); toast('로그아웃했어요', 1500); };
+$('bCloudRe').onclick = () => cloudList();
+$('bCloudSave').onclick = async () => {
+  if (!S.proj) return toast('먼저 파일을 여세요');
+  const name = ($('cName').value || baseName()).replace(/\.3mf$/i, '').trim(); if (!name) return;
+  try { const blob = await buildBlob(); busy(1, '클라우드에 올리는 중…', 0.7); await cloudPut(name, blob); busy(0); S.proj.cloud = name; toast('클라우드에 저장했어요: ' + name, 2400); cloudList(); }
+  catch (e) { busy(0); console.error(e); toast('클라우드 저장 실패: ' + errKo(e), 4500); }
+};
+$('bCloudUp').onclick = () => $('cloudIn2').click();
+$('cloudIn2').onchange = async () => {
+  const fs = [...$('cloudIn2').files]; $('cloudIn2').value = ''; let ok = 0;
+  for (const f of fs) {
+    try { busy(1, '올리는 중… ' + f.name, 0.5); await frame(); await cloudPut(f.name.replace(/\.(3mf|stl|obj)$/i, '').trim(), f); ok++; }
+    catch (e) { toast(f.name + ': ' + errKo(e), 4000); }
+  }
+  busy(0); if (ok) { toast(ok + '개 파일을 올렸어요', 2000); cloudList(); }
+};
+cloudInit().catch(e => { console.error(e); cloudView(); });
 // ---------------- 안드로이드 앱 연동 ----------------
 if (APP) {
   document.documentElement.classList.add('in-app');

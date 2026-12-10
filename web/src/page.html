@@ -125,7 +125,7 @@ button,input,select{font:inherit;color:inherit}
     <h2>칠하고, 새기고, 바로 출력</h2>
     <p>Bambu Lab 프린터에 맞춰 만든 3MF 편집기예요. Bambu Studio 프로젝트를 열어 원하는 색으로 칠하고, 글자·로고를 새기고, 모양을 고친 뒤 설정은 그대로 둔 채 다시 3MF로 저장해요.</p>
     <ul class="feat"><li>Bambu Studio 칠하기 형식 그대로</li><li>공식 필라멘트 48종 · 342색</li><li>X2D 공식 출력 설정</li><li>AMS 슬롯 번호 자동</li></ul>
-    <div class="row"><button class="btn pri" id="bOpen2">파일 열기</button><button class="btn" id="bSample">연습용 모델로 시작</button></div>
+    <div class="row"><button class="btn pri" id="bOpen2">파일 열기</button><button class="btn" id="bCloudOpen">클라우드에서 열기</button><button class="btn" id="bSample">연습용 모델로 시작</button></div>
   </div></div>
 </div>
 <header class="topbar">
@@ -138,11 +138,12 @@ button,input,select{font:inherit;color:inherit}
   <input type="file" id="fileIn" hidden>
 </header>
 <div class="chip glass" id="chip" hidden></div>
-<nav class="side glass" id="side" hidden>
+<nav class="side glass" id="side">
   <button data-tab="paint" aria-label="색칠"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c1.5 0 2-1 2-2s-.5-1.5-.5-2.5S14.5 15 16 15h2a3 3 0 0 0 3-3 9 9 0 0 0-9-9z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg><span>색칠</span></button>
   <button data-tab="shape" aria-label="모양 수정"><svg viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg><span>모양 수정</span></button>
   <button data-tab="carve" aria-label="새기기"><svg viewBox="0 0 24 24"><path d="M4 20h16"/><path d="M7 16l5-12 5 12M9 12h6"/></svg><span>새기기·구멍</span></button>
   <button data-tab="fil" aria-label="필라멘트"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3.5v6M12 14.5v6M3.5 12h6M14.5 12h6"/></svg><span>필라멘트</span></button>
+  <button data-tab="cloud" aria-label="클라우드"><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18z"/></svg><span>클라우드</span></button>
   <button data-tab="info" aria-label="정보"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span>정보</span></button>
 </nav>
 <div class="dock glass" id="tools" hidden>
@@ -176,7 +177,7 @@ button,input,select{font:inherit;color:inherit}
 .fld label{font-size:14px}
 .fld .rec{font-size:12px;color:var(--acc);cursor:pointer;margin-left:6px;border:0;background:none;padding:0;text-decoration:underline}
 input[type=range]{width:100%;accent-color:var(--acc);height:28px;grid-column:1/-1;margin:-4px 0 0}
-input[type=number],input[type=text],select{width:100%;min-height:42px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px;text-align:right}
+input[type=number],input[type=text],input[type=email],input[type=password],select{width:100%;min-height:42px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 10px;font-size:16px;text-align:right}
 select{text-align:left}
 .chk{display:flex;align-items:center;gap:10px;min-height:40px;cursor:pointer;font-size:14px}
 .chk input{width:22px;height:22px;accent-color:var(--acc);flex:none}
@@ -208,6 +209,11 @@ select{text-align:left}
 .stat span{display:inline-flex;align-items:center;gap:6px;background:var(--soft);border-radius:8px;padding:4px 8px;font-size:13px}
 .stat i{width:14px;height:14px;border-radius:50%;display:block}
 .why{margin:0;padding-left:18px;font-size:14px}.why li{margin:0 0 8px}.why b{font-weight:700}
+.card2 h3 .rec{font-size:12px;color:var(--acc);border:0;background:none;text-decoration:underline;cursor:pointer;padding:6px 0}
+.acct{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}.acct span{overflow:hidden;text-overflow:ellipsis}
+.clist .ci{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.clist .ci b{font-weight:500;font-size:14px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.clist .ci small{color:var(--mute);font-size:12px}
+.clist .ci .btn{min-height:36px;padding:0 10px}
 dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:14px}
 dt{color:var(--mute)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
 .sw{border-radius:50%}
@@ -378,6 +384,35 @@ input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;b
       <p class="hint">색을 바꾸면 저장할 때 프로젝트의 필라멘트 색과 플러시 양에 반영돼요. ‘Bambu 공식 필라멘트’에서 고르면 그 재질의 X2D 0.4 노즐 공식 설정(온도·속도·냉각)이 함께 들어가고, ‘원하는 색’으로 고르면 마지막 PLA 칸의 설정을 그대로 써요.</p>
     </div>
   </div>
+  <div class="pane" id="p-cloud" hidden>
+    <div class="card2" id="cloudOff" hidden>
+      <h3>클라우드를 쓸 수 없는 화면이에요</h3>
+      <p class="hint" id="cloudOffMsg">클라우드 저장은 Bodam Studio 앱과 PC용 웹 주소에서 쓸 수 있어요.</p>
+    </div>
+    <div class="card2" id="cloudLogin" hidden>
+      <h3>로그인 <small>태블릿·PC에서 같은 작업 파일</small></h3>
+      <input type="email" id="cEmail" placeholder="이메일" autocomplete="username" style="text-align:left">
+      <input type="password" id="cPass" placeholder="비밀번호 (6자 이상)" autocomplete="current-password" style="text-align:left;margin-top:8px">
+      <div class="row2"><button class="btn sm" id="bSignUp">처음이에요 (가입)</button><button class="btn sm pri" id="bSignIn">로그인</button></div>
+      <p class="hint" id="cloudMsg">한 번 로그인하면 이 기기에서는 계속 로그인돼 있어요.</p>
+    </div>
+    <div id="cloudIn" hidden>
+      <div class="card2">
+        <div class="acct"><span id="cWho">-</span><button class="btn sm" id="bSignOut">로그아웃</button></div>
+      </div>
+      <div class="card2">
+        <h3>지금 작업 저장</h3>
+        <div class="grid3"><div style="grid-column:span 2"><label>저장 이름</label><input type="text" id="cName" style="text-align:left"></div><button class="btn sm pri" id="bCloudSave">클라우드에 저장</button></div>
+        <div class="row2"><button class="btn sm" id="bCloudUp">이 기기 파일 올리기</button></div>
+        <input type="file" id="cloudIn2" hidden multiple>
+        <p class="hint">같은 이름으로 저장하면 클라우드의 파일을 새 내용으로 바꿔요. 파일 하나는 50MB까지예요.</p>
+      </div>
+      <div class="card2">
+        <h3>내 클라우드 파일 <small id="cCount"></small><button class="rec" id="bCloudRe" style="margin-left:auto">새로고침</button></h3>
+        <div class="clist" id="cList"></div>
+      </div>
+    </div>
+  </div>
   <div class="pane" id="p-info" hidden>
     <div class="card2"><h3>Bambu Lab에 맞춘 점</h3>
       <ul class="why">
@@ -419,11 +454,11 @@ input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;b
     <div class="group">
       <div class="row"><span>개발</span><b>보담보담 · Bodam Studio</b></div>
       <div class="row"><span>소스·업데이트</span><a href="https://github.com/alpacahyunwoo/3mf-editor" target="_blank" rel="noopener">github.com/alpacahyunwoo/3mf-editor</a></div>
-      <div class="row"><span>문의</span><b>보담보담 스마트스토어 · 아이디어스</b></div>
+      <div class="row"><span>문의</span><b>보담보담 (<a href="mailto:bodamstudio0221@gmail.com">bodamstudio0221@gmail.com</a>)</b></div>
     </div>
     <details class="group lic"><summary>오픈소스 라이선스</summary>
       <p>필라멘트 색상표·출력 프로필 자료: Bambu Studio 공개 저장소(bambulab/BambuStudio)에서 가져온 값. Bambu Lab, Bambu Studio, AMS는 Bambu Lab의 상표이며 이 앱은 Bambu Lab과 관계없는 개인 도구예요.</p>
-      <p>three.js (MIT) · three-mesh-bvh (MIT) · Manifold (Apache-2.0) · meshoptimizer (MIT) · opentype.js (MIT) · JSZip (MIT/GPLv3 중 MIT) · libtess.js (SGI Free Software License B)</p>
+      <p>three.js (MIT) · supabase-js (MIT) · three-mesh-bvh (MIT) · Manifold (Apache-2.0) · meshoptimizer (MIT) · opentype.js (MIT) · JSZip (MIT/GPLv3 중 MIT) · libtess.js (SGI Free Software License B)</p>
       <p>Manifold: Copyright The Manifold Authors, Licensed under the Apache License, Version 2.0. meshoptimizer: Copyright (c) 2016-2026 Arseny Kapoulkine.</p>
     </details>
   </div>
@@ -431,6 +466,8 @@ input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;b
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.6/build/index.module.js","manifold-3d":"https://cdn.jsdelivr.net/npm/manifold-3d@4.0.0/manifold.js","meshoptimizer/simplifier":"https://cdn.jsdelivr.net/npm/meshoptimizer@1.3.0/meshopt_simplifier.js","opentype":"https://cdn.jsdelivr.net/npm/opentype.js@1.3.4/dist/opentype.module.js"}}</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/libtess@1.2.2/libtess.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script type="application/json" id="cloudCfg">/*CLOUD_CFG*/</script>
 <script>/*BAMBU_JS*/</script>
 <script>/*TRACE_JS*/</script>
 <script type="application/json" id="bdata">/*BAMBU_DATA*/</script>

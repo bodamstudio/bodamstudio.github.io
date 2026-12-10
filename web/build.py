@@ -23,7 +23,7 @@ bj = open(os.path.join(W, 'bambu.js'), encoding='utf-8').read()
 tj = open(os.path.join(W, 'trace.js'), encoding='utf-8').read()
 wasm = base64.b64encode(open(os.path.join(W, 'vendor', 'manifold.wasm'), 'rb').read()).decode()
 page = (src('page.html').replace('/*BAMBU_JS*/', bj).replace('/*TRACE_JS*/', tj)
-        .replace('/*BAMBU_DATA*/', data).replace('/*MANIFOLD_WASM*/', wasm).replace('/*APP_JS*/', app))
+        .replace('/*BAMBU_DATA*/', data).replace('/*MANIFOLD_WASM*/', wasm).replace('/*CLOUD_CFG*/', open(os.path.join(W, 'cloud.json'), encoding='utf-8').read().strip()).replace('/*APP_JS*/', app))
 
 CDN = {
     'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js': './lib/three.module.js',
@@ -34,6 +34,7 @@ CDN = {
     'https://cdn.jsdelivr.net/npm/opentype.js@1.3.4/dist/opentype.module.js': './lib/opentype.module.js',
     'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js': './lib/jszip.min.js',
     'https://cdn.jsdelivr.net/npm/libtess@1.2.2/libtess.min.js': './lib/libtess.min.js',
+    'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js': './lib/supabase.js',
 }
 
 if mode == 'app':
