@@ -1356,7 +1356,8 @@ $('bSimp').onclick = async () => {
 
 // ---------------- 클라우드 (Supabase: 이메일 로그인 + 내 파일 보관함) ----------------
 const CLOUD = (() => { try { return JSON.parse($('cloudCfg').textContent); } catch (e) { return {}; } })();
-const BUCKET = 'models', MAXB = 50 * 1024 * 1024;
+const BUCKET = 'models', MAXB = 50 * 1024 * 1024, PART = 40 * 1024 * 1024;
+const isAdmin = () => !!(me && (CLOUD.admins || []).map(x => x.toLowerCase()).includes((me.email || '').toLowerCase()));
 let sb = null, me = null;
 const inArtifact = !APP && !!window.claude;
 function cloudReady() { return !!(CLOUD.url && CLOUD.key && window.supabase && !inArtifact); }
@@ -1364,7 +1365,7 @@ function cloudView() {
   const ok = cloudReady();
   $('cloudOff').hidden = ok; $('cloudLogin').hidden = !ok || !!me; $('cloudIn').hidden = !ok || !me;
   if (!ok) $('cloudOffMsg').textContent = inArtifact ? '이 미리보기 화면은 외부 연결이 막혀 있어요. 클라우드는 Bodam Studio 앱이나 PC용 웹 주소(alpacahyunwoo.github.io/3mf-editor)에서 써요.' : '클라우드 연결 정보가 아직 들어가지 않았어요. 개발자가 Supabase 설정을 마치면 바로 쓸 수 있어요.';
-  if (me) { $('cWho').textContent = me.email || '로그인됨'; $('bCloudSave').disabled = !S.proj; if (!$('cName').value && S.proj) $('cName').value = baseName(); }
+  if (me) { $('cWho').textContent = (me.email || '로그인됨') + (isAdmin() ? ' · 관리자(용량 제한 없음)' : ''); $('bCloudSave').disabled = !S.proj; if (!$('cName').value && S.proj) $('cName').value = baseName(); }
 }
 const enc64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const dec64 = s => { try { const b = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0))); } catch (e) { return s; } };
@@ -1384,7 +1385,7 @@ async function cloudList() {
   const { data, error } = await sb.storage.from(BUCKET).list(me.id, { limit: 1000, sortBy: { column: 'updated_at', order: 'desc' } });
   el.innerHTML = '';
   if (error) { el.innerHTML = ''; const p = document.createElement('p'); p.className = 'hint warn'; p.textContent = '목록을 못 불러왔어요: ' + errKo(error); el.append(p); return; }
-  const files = (data || []).filter(o => o.name && o.name.endsWith('.3mf'));
+  const files = (data || []).filter(o => o.name && o.name.endsWith('.3mf') && o.id !== null);
   $('cCount').textContent = files.length + '개';
   if (!files.length) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = '아직 저장한 파일이 없어요.'; el.append(p); return; }
   for (const o of files) {
@@ -1392,30 +1393,69 @@ async function cloudList() {
     const info = document.createElement('div'), b = document.createElement('b'), sm = document.createElement('small');
     const nm = nameOf(o); b.textContent = nm;
     const sz = (o.metadata && o.metadata.size) || 0, dt = new Date(o.updated_at || o.created_at || Date.now());
-    sm.textContent = (sz / 1048576).toFixed(1) + 'MB · ' + dt.toLocaleDateString('ko-KR') + ' ' + dt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+    sm.textContent = (sz < 2048 ? '큰 파일(나눠 저장)' : (sz / 1048576).toFixed(1) + 'MB') + ' · ' + dt.toLocaleDateString('ko-KR') + ' ' + dt.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
     info.append(b, sm);
     const op = document.createElement('button'); op.className = 'btn sm pri'; op.textContent = '열기'; op.onclick = () => cloudOpen(o, nm);
     const del = document.createElement('button'); del.className = 'btn sm'; del.textContent = '삭제';
     del.onclick = async () => {
       if (del.dataset.sure !== '1') { del.dataset.sure = '1'; del.textContent = '정말 삭제'; setTimeout(() => { del.dataset.sure = ''; del.textContent = '삭제'; }, 3000); return; }
-      const { error: e2 } = await sb.storage.from(BUCKET).remove([me.id + '/' + o.name]); if (e2) return toast('삭제 실패: ' + errKo(e2), 3500); toast('삭제했어요', 1600); cloudList();
+      const { error: e2 } = await sb.storage.from(BUCKET).remove([me.id + '/' + o.name]); await removeParts(me.id + '/' + o.name); if (e2) return toast('삭제 실패: ' + errKo(e2), 3500); toast('삭제했어요', 1600); cloudList();
     };
     row.append(info, op, del); el.append(row);
   }
 }
 async function cloudOpen(o, nm) {
   busy(1, '클라우드에서 받는 중…', 0.2); await frame();
-  const { data, error } = await sb.storage.from(BUCKET).download(me.id + '/' + o.name);
+  let data;
+  try { data = await cloudGet(me.id + '/' + o.name); } catch (e) { busy(0); return toast('받기 실패: ' + errKo(e), 3500); }
   busy(0);
-  if (error) return toast('받기 실패: ' + errKo(error), 3500);
   await openFile(new File([data], nm + '.3mf'));
   if (S.proj) { S.proj.name = nm; S.proj.cloud = nm; $('cName').value = nm; }
   closePanel(); toast('클라우드에서 열었어요: ' + nm, 2000);
 }
 async function cloudPut(name, blob) {
-  if (blob.size > MAXB) throw new Error('파일이 ' + (blob.size / 1048576).toFixed(0) + 'MB라 클라우드 한도(50MB)를 넘어요. 면 줄이기로 가볍게 만들어 보세요');
-  const { error } = await sb.storage.from(BUCKET).upload(keyOf(name), blob, { upsert: true, contentType: 'application/octet-stream', cacheControl: '0' });
+  const st = sb.storage.from(BUCKET), key = keyOf(name);
+  if (blob.size <= MAXB) {
+    const { error } = await st.upload(key, blob, { upsert: true, contentType: 'application/octet-stream', cacheControl: '0' });
+    if (error) throw error;
+    await removeParts(key);
+    return;
+  }
+  if (!isAdmin()) throw new Error('파일이 ' + (blob.size / 1048576).toFixed(0) + 'MB라 클라우드 한도(50MB)를 넘어요. 면 줄이기로 가볍게 만들어 보세요');
+  // 관리자: 40MB 조각으로 나눠 올리고, 원래 이름에는 조각 목록(작은 파일)을 둠
+  await removeParts(key);
+  const n = Math.ceil(blob.size / PART);
+  for (let i = 0; i < n; i++) {
+    busy(1, '큰 파일 올리는 중… (' + (i + 1) + '/' + n + ')', (i + 1) / (n + 1));
+    const { error } = await st.upload(key + '.p/' + String(i).padStart(4, '0'), blob.slice(i * PART, (i + 1) * PART), { upsert: true, contentType: 'application/octet-stream', cacheControl: '0' });
+    if (error) throw error;
+  }
+  const man = new Blob([JSON.stringify({ bodamParts: n, size: blob.size, v: 1 })], { type: 'application/json' });
+  const { error } = await st.upload(key, man, { upsert: true, contentType: 'application/json', cacheControl: '0' });
   if (error) throw error;
+}
+async function removeParts(key) {
+  const st = sb.storage.from(BUCKET), { data } = await st.list(key + '.p', { limit: 1000 });
+  const ps = (data || []).filter(o => o.name).map(o => key + '.p/' + o.name);
+  if (ps.length) await st.remove(ps);
+}
+async function cloudGet(key) {
+  const st = sb.storage.from(BUCKET), { data, error } = await st.download(key);
+  if (error) throw error;
+  if (data.size < 2048) {
+    try {
+      const m = JSON.parse(await data.text());
+      if (m && m.bodamParts) {
+        const parts = [];
+        for (let i = 0; i < m.bodamParts; i++) {
+          busy(1, '큰 파일 받는 중… (' + (i + 1) + '/' + m.bodamParts + ')', (i + 1) / (m.bodamParts + 1));
+          const r = await st.download(key + '.p/' + String(i).padStart(4, '0')); if (r.error) throw r.error; parts.push(r.data);
+        }
+        return new Blob(parts);
+      }
+    } catch (e) { if (e && e.message && !/JSON|Unexpected/.test(e.message)) throw e; }
+  }
+  return data;
 }
 $('bSignIn').onclick = async () => {
   const email = $('cEmail').value.trim(), password = $('cPass').value; if (!email || !password) return toast('이메일과 비밀번호를 넣어 주세요');
@@ -1485,7 +1525,7 @@ if (APP) {
   setTimeout(() => { try { APP.checkUpdate(true); } catch (e) {} }, 2500);
   setTimeout(() => { try { const n = APP.pendingName(); if (n) openPending(n); } catch (e) {} }, 300);
 }
-window.__e3mf = { S, openFile, loadZip, save, select, setTool, pick, camera, renderer, scene, dab, fillAt, doCut, applyWorldLinear, deliver };
+window.__e3mf = { cloud: { put: (n, b) => cloudPut(n, b), get: k => cloudGet(k), key: n => keyOf(n), list: () => cloudList() }, S, openFile, loadZip, save, select, setTool, pick, camera, renderer, scene, dab, fillAt, doCut, applyWorldLinear, deliver };
 renderSlots(); updateCur();
 { const sp = $('splash'), t0 = performance.now(); const hide = () => { sp.classList.add('out'); setTimeout(() => sp.remove(), 600); }; setTimeout(hide, Math.max(0, (APP ? 1300 : 700) - (performance.now() - t0))); }
 }
