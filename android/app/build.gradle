@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+// GitHub Actions 가 -PversionCode=<빌드 번호> -PupdateRepo=<소유자/저장소> 로 넣어 줌
+def vc = (project.findProperty('versionCode') ?: '1').toString().toInteger()
+def repo = (project.findProperty('updateRepo') ?: '').toString()
+def ks = System.getenv('KEYSTORE_FILE')
+
+android {
+    namespace 'kr.bodam.e3mf'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'kr.bodam.e3mf'
+        minSdk 26
+        targetSdk 34
+        versionCode vc
+        versionName "1.0.${vc}"
+        buildConfigField 'String', 'UPDATE_REPO', "\"${repo}\""
+    }
+    buildFeatures { buildConfig true }
+
+    signingConfigs {
+        release {
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ks ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources {
+        noCompress += ['js', 'html']
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'androidx.core:core:1.13.1'
+}

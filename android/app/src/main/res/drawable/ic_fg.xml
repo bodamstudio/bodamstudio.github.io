@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 붓이 지나간 육면체: 칠하고 고치는 3D 편집기 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFDF8" android:pathData="M54,30 L76,42 L54,54 L32,42 Z" />
+    <path android:fillColor="#E9DCC6" android:pathData="M32,42 L54,54 L54,78 L32,66 Z" />
+    <path android:fillColor="#1B1A17" android:pathData="M54,54 L76,42 L76,66 L54,78 Z" />
+    <path android:fillColor="#C8553D" android:pathData="M32,52 L54,64 L54,70 L32,58 Z" />
+</vector>

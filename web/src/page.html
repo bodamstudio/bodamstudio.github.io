@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>3MF 색칠·수정 편집기</title>
+<meta name="claude:search" content="Bambu Studio용 3MF 파일을 태블릿에서 열어 원하는 부위를 필라멘트 색으로 칠하고, 크기·회전·자르기·조각 붓으로 모양을 부분 수정한 뒤 다시 3MF로 저장하는 편집기입니다. 붓, 채우기, 높이별 칠하기, 세분화, 실행취소를 지원하고 S펜과 손가락 조작에 맞춰져 있습니다. 슬라이서의 색칠 도구와 비슷한 웹 앱입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE 작업 도구 — 차분하고 정확하게, 판매용 제작자의 작업대
+   IDEA 출력 전 마지막으로 손보는 작업대: 큰 3D 화면 + 옆 공구함
+   PICTURE 화면 대부분을 차지하는 3D 미리보기가 곧 그림
+   COLOUR 아이보리·블랙·브론즈 / 밤: 차콜·샴페인 골드
+   TYPE Noto Sans KR, 4단계 크기  LAYOUT 왼쪽 미리보기, 오른쪽 공구함(세로 화면은 아래) */
+:root{color-scheme:light dark;--bg:light-dark(#f6f1e7,#1c1b19);--panel:light-dark(#fffdf8,#24221e);--ink:light-dark(#1b1a17,#ece6da);--mute:light-dark(#6f685c,#a59d8f);--line:light-dark(#e3dccd,#38352f);--acc:light-dark(#9a7346,#d4b98a);--accInk:light-dark(#fff,#1c1b19);--soft:light-dark(#efe7d8,#2e2b26);--view:light-dark(#ebe4d6,#151412);--warn:light-dark(#b3412f,#f08a75)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Noto Sans KR",system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,input,select{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.app{display:grid;grid-template-rows:56px minmax(0,1fr);height:100dvh}
+header{display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:17px;margin:0;font-weight:700;white-space:nowrap}
+header .fname{color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap}
+.btn:focus-visible,.ic:focus-visible,.seg button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.btn.pri{background:var(--acc);color:var(--accInk);border-color:var(--acc);font-weight:700}
+.btn.sm{min-height:38px;padding:0 12px;font-size:14px}
+.btn:disabled{opacity:.45;cursor:default}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 370px;min-height:0}
+@media(max-width:860px),(orientation:portrait) and (max-width:1100px){.main{grid-template-columns:1fr;grid-template-rows:56% 44%}}
+</style>
+<div class="app">
+<header>
+  <h1>3MF 편집기</h1>
+  <span class="fname" id="fname">파일을 열어 시작하세요</span>
+  <button class="btn sm" id="bOpen">열기</button>
+  <button class="btn sm pri" id="bSave" disabled>3MF 저장</button>
+  <button class="btn sm" id="bUpd" hidden>업데이트</button>
+  <button class="btn sm" id="bTheme" aria-label="밝게/어둡게">◐</button>
+  <input type="file" id="fileIn" hidden>
+</header>
+<div class="main">
+<style>
+.view{position:relative;background:var(--view);overflow:hidden;touch-action:none}
+.view canvas{display:block;width:100%;height:100%;touch-action:none}
+.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px}
+.empty .box{max-width:440px}
+.empty h2{font-size:28px;line-height:1.15;margin:0 0 10px;text-wrap:balance}
+.empty p{color:var(--mute);margin:0 0 18px}
+.empty .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.drop{outline:3px dashed var(--acc);outline-offset:-12px}
+.chip{position:absolute;left:12px;top:12px;background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;line-height:1.45;pointer-events:none;max-width:calc(100% - 24px)}
+.chip b{font-size:15px}
+.tools{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:6px;padding:6px;border-radius:14px;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);box-shadow:0 6px 24px #0002;max-width:calc(100% - 20px);overflow-x:auto}
+.ic{min-width:52px;height:52px;border-radius:10px;border:0;background:transparent;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;gap:1px;padding:0 6px;flex:none}
+.ic svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ic.on{background:var(--acc);color:var(--accInk)}
+.ic:disabled{opacity:.35}
+.sep{width:1px;background:var(--line);margin:6px 2px;flex:none}
+.cur{position:absolute;right:12px;top:12px;display:flex;align-items:center;gap:8px;background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px}
+.sw{width:26px;height:26px;border-radius:7px;border:1px solid #0003;flex:none}
+.busy{position:absolute;inset:0;display:none;place-items:center;background:color-mix(in srgb,var(--bg) 70%,transparent);z-index:5}
+.busy.on{display:grid}
+.busy .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 22px;min-width:260px}
+.bar{height:6px;background:var(--soft);border-radius:4px;overflow:hidden;margin-top:10px}
+.bar i{display:block;height:100%;width:0;background:var(--acc)}
+.toast{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:6;max-width:90%;text-align:center}
+.toast.on{opacity:1}
+</style>
+<section class="view" id="view">
+  <div class="empty" id="empty"><div class="box">
+    <h2>칠하고, 고치고, 바로 출력</h2>
+    <p>Bambu Studio 3MF·STL·OBJ를 열면 원하는 부위를 필라멘트 색으로 칠하고 모양을 부분 수정한 뒤 다시 3MF로 저장할 수 있어요.</p>
+    <div class="row"><button class="btn pri" id="bOpen2">3MF 파일 열기</button><button class="btn" id="bSample">연습용 모델로 시작</button></div>
+  </div></div>
+  <div class="chip" id="chip" hidden></div>
+  <div class="cur" id="cur" hidden><span class="sw" id="curSw"></span><span id="curTx"></span></div>
+  <div class="tools" id="tools" hidden>
+    <button class="ic on" data-tool="view" title="회전·선택"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M21 3v6h-6"/></svg>회전</button>
+    <button class="ic" data-tool="brush" title="붓"><svg viewBox="0 0 24 24"><path d="M14 4l6 6-9 9H5v-6z"/><path d="M12 6l6 6"/></svg>붓</button>
+    <button class="ic" data-tool="fill" title="채우기"><svg viewBox="0 0 24 24"><path d="M5 11l7-7 7 7-7 7z"/><path d="M20 15c0 2-1 3-1 4a1 1 0 0 0 2 0c0-1-1-2-1-4z"/></svg>채우기</button>
+    <button class="ic" data-tool="sculpt" title="조각 붓"><svg viewBox="0 0 24 24"><path d="M3 17c4-8 14-8 18 0"/><path d="M12 9V3"/><path d="M9 6l3-3 3 3"/></svg>조각</button>
+    <span class="sep"></span>
+    <button class="ic" id="bUndo" title="되돌리기" disabled><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg>되돌리기</button>
+    <button class="ic" id="bRedo" title="다시 실행" disabled><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></svg>다시</button>
+    <span class="sep"></span>
+    <button class="ic" id="vFit" title="전체 보기"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>맞춤</button>
+    <button class="ic" id="vTop" title="위에서"><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><circle cx="12" cy="12" r="2"/></svg>위</button>
+    <button class="ic" id="vFront" title="앞에서"><svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="11" rx="2"/><path d="M5 8l3-4h8l3 4"/></svg>앞</button>
+  </div>
+  <div class="busy" id="busy"><div class="card"><b id="busyT">처리 중…</b><div class="bar"><i id="busyB"></i></div></div></div>
+  <div class="toast" id="toast"></div>
+  <div class="busy on" id="updModal" hidden><div class="card" style="max-width:380px;width:calc(100% - 32px)">
+    <b style="font-size:17px">앱 업데이트</b>
+    <dl style="margin-top:10px"><dt>지금 버전</dt><dd id="updCur">-</dd><dt>최신 버전</dt><dd id="updNew">-</dd></dl>
+    <p id="updMsg" style="margin:10px 0 4px">확인 중…</p>
+    <div class="bar" id="updProg" hidden><i id="updBar"></i></div>
+    <p class="hint" id="updNotes" style="white-space:pre-wrap;max-height:160px;overflow:auto"></p>
+    <div class="row2"><button class="btn sm" id="updClose">닫기</button><button class="btn sm pri" id="updGo" hidden>내려받아 설치</button></div>
+  </div></div>
+</section>
+<style>
+aside{border-left:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+@media(max-width:860px),(orientation:portrait) and (max-width:1100px){aside{border-left:0;border-top:1px solid var(--line)}}
+.tabs{display:flex;border-bottom:1px solid var(--line);flex:none}
+.tabs button{flex:1;min-height:48px;border:0;background:none;cursor:pointer;color:var(--mute);border-bottom:2px solid transparent;font-weight:500}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--acc)}
+.pane{overflow-y:auto;padding:6px 16px 24px;flex:1;min-height:0;overscroll-behavior:contain}
+.pane[hidden]{display:none}
+.card2{border-bottom:1px solid var(--line);padding:14px 0}
+.card2:last-child{border-bottom:0}
+.card2 h3{font-size:15px;margin:0 0 8px;display:flex;align-items:baseline;gap:8px}
+.card2 h3 small{font-weight:400;color:var(--mute);font-size:13px}
+.hint{color:var(--mute);font-size:13px;margin:6px 0 0}
+.hint.warn{color:var(--warn)}
+.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(52px,1fr));gap:8px}
+.slot{height:52px;border-radius:10px;border:2px solid transparent;cursor:pointer;position:relative;padding:0;box-shadow:inset 0 0 0 1px #0002}
+.slot span{position:absolute;left:4px;top:2px;font-size:12px;font-weight:700;padding:0 5px;border-radius:6px;background:#fffc;color:#111}
+.slot.on{border-color:var(--ink);box-shadow:0 0 0 2px var(--panel) inset}
+.slot.erase{background:repeating-linear-gradient(45deg,var(--soft) 0 6px,var(--panel) 6px 12px)}
+.fld{display:grid;grid-template-columns:minmax(0,1fr) 78px;gap:10px;align-items:center;margin:8px 0}
+.fld label{font-size:14px}
+.fld .rec{font-size:12px;color:var(--acc);cursor:pointer;margin-left:6px;border:0;background:none;padding:0;text-decoration:underline}
+input[type=range]{width:100%;accent-color:var(--acc);height:28px;grid-column:1/-1;margin:-4px 0 0}
+input[type=number],input[type=text],select{width:100%;min-height:40px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px;font-size:16px;text-align:right}
+select{text-align:left}
+.chk{display:flex;align-items:center;gap:10px;min-height:40px;cursor:pointer;font-size:14px}
+.chk input{width:22px;height:22px;accent-color:var(--acc);flex:none}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:6px 0}
+.seg button{flex:1;min-height:40px;border:0;background:none;cursor:pointer;font-size:14px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button.on{background:var(--acc);color:var(--accInk);font-weight:700}
+.row2{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.row2 .btn{flex:1}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:end}
+.grid3 label{font-size:12px;color:var(--mute)}
+.need{color:var(--mute);font-size:14px;padding:14px 0}
+.flist .fr{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.flist .sw{width:40px;height:40px;border-radius:9px;cursor:pointer}
+.flist .nm{font-size:14px}.flist .nm small{display:block;color:var(--mute);font-size:12px}
+.pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px;margin-top:8px}
+.pick button{border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:6px 4px;cursor:pointer;font-size:11px;line-height:1.25;display:flex;flex-direction:column;align-items:center;gap:4px;min-height:72px}
+.pick button i{width:34px;height:34px;border-radius:8px;display:block;box-shadow:inset 0 0 0 1px #0002}
+.olist button{display:flex;width:100%;justify-content:space-between;gap:8px;min-height:44px;border:0;border-bottom:1px solid var(--line);background:none;cursor:pointer;text-align:left;padding:6px 2px}
+.olist button.on{color:var(--acc);font-weight:700}
+.olist small{color:var(--mute);white-space:nowrap}
+.stat{display:flex;flex-wrap:wrap;gap:6px}
+.stat span{display:inline-flex;align-items:center;gap:6px;background:var(--soft);border-radius:8px;padding:4px 8px;font-size:13px}
+.stat i{width:14px;height:14px;border-radius:4px;display:block}
+.savebar{flex:none;border-top:1px solid var(--line);padding:10px 16px;display:flex;gap:10px;align-items:center}
+.savebar .btn{flex:1}
+.savebar small{color:var(--mute);font-size:12px;flex:1.2}
+dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;font-size:14px}
+dt{color:var(--mute)}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+</style>
+<aside>
+  <nav class="tabs" id="tabs">
+    <button class="on" data-tab="paint">색칠</button>
+    <button data-tab="shape">모양 수정</button>
+    <button data-tab="fil">필라멘트</button>
+    <button data-tab="info">정보</button>
+  </nav>
+
+  <div class="pane" id="p-paint">
+    <div class="card2">
+      <h3>칠할 색 <small>번호 = AMS 필라멘트 슬롯</small></h3>
+      <div class="slots" id="slots"></div>
+      <p class="hint">줄무늬 칸은 지우개예요. 칠한 색을 지우면 객체 기본 필라멘트로 돌아갑니다.</p>
+    </div>
+    <div class="card2">
+      <h3>붓</h3>
+      <div class="fld"><label>붓 크기 (지름 mm)<button class="rec" data-rec="brush" data-v="2">추천 2</button></label><input type="number" id="nBrush" step="0.1" min="0.2"><input type="range" id="rBrush" min="0.2" max="20" step="0.1"></div>
+      <label class="chk"><input type="checkbox" id="cFront" checked>보이는 앞면만 칠하기 (뒤쪽 면 보호)</label>
+      <label class="chk"><input type="checkbox" id="cPen">S펜으로만 칠하기 (손가락은 항상 회전)</label>
+    </div>
+    <div class="card2">
+      <h3>채우기</h3>
+      <div class="seg" id="segFill"><button data-v="angle" class="on">면 경계까지</button><button data-v="color">같은 색 영역</button></div>
+      <div class="fld" id="fAngle"><label>경계로 볼 꺾임 각도 (°)<button class="rec" data-rec="angle" data-v="30">추천 30</button></label><input type="number" id="nAngle" min="1" max="180" step="1"><input type="range" id="rAngle" min="1" max="90" step="1"></div>
+      <p class="hint">채우기 도구로 면을 누르면 모서리에서 멈추며 한 번에 칠해져요. 곡면 전체는 각도를 키우세요.</p>
+    </div>
+    <div class="card2">
+      <h3>높이로 칠하기 <small>층별 색 띠</small></h3>
+      <div class="grid3"><div><label>시작 높이 mm</label><input type="number" id="hz0" step="0.1" value="0"></div><div><label>끝 높이 mm</label><input type="number" id="hz1" step="0.1" value="5"></div><button class="btn sm" id="bHeight">칠하기</button></div>
+      <div class="row2"><button class="btn sm" id="bAll">선택 객체 전체를 현재 색으로</button></div>
+      <p class="hint" id="hzHint">선택한 객체에 적용돼요. 바닥이 0mm입니다.</p>
+    </div>
+    <div class="card2">
+      <h3>세밀하게 칠하기 <small>면 쪼개기</small></h3>
+      <div class="fld"><label>가장 긴 변 (mm)<button class="rec" data-rec="sub" data-v="0.8">추천 0.8</button></label><input type="number" id="nSub" min="0.2" step="0.1"><input type="range" id="rSub" min="0.2" max="5" step="0.1"></div>
+      <div class="row2"><button class="btn sm" id="bSub">선택 객체 면 쪼개기</button></div>
+      <p class="hint" id="subHint">큰 삼각형은 통째로만 칠해져서 경계가 각져요. 이 길이보다 긴 변을 반씩 나눠 붓 경계를 매끈하게 합니다. 모양은 그대로예요.</p>
+    </div>
+  </div>
+
+  <div class="pane" id="p-shape" hidden>
+    <div class="need" id="shapeNeed">미리보기에서 객체를 눌러 선택하세요.</div>
+    <div id="shapeBody" hidden>
+      <div class="card2">
+        <h3 id="selName">객체</h3>
+        <dl id="selInfo"></dl>
+        <label class="chk"><input type="checkbox" id="cGround" checked>수정 후 바닥(0mm)에 붙이기</label>
+        <p class="hint warn" id="sharedHint" hidden></p>
+      </div>
+      <div class="card2">
+        <h3>크기</h3>
+        <div class="grid3"><div><label>가로 X mm</label><input type="number" id="sx" step="0.1"></div><div><label>세로 Y mm</label><input type="number" id="sy" step="0.1"></div><div><label>높이 Z mm</label><input type="number" id="sz" step="0.1"></div></div>
+        <div class="fld"><label>비율 %</label><input type="number" id="sp" step="1" value="100"></div>
+        <label class="chk"><input type="checkbox" id="cLock" checked>비율 유지</label>
+        <div class="row2"><button class="btn sm pri" id="bScale">크기 적용</button></div>
+      </div>
+      <div class="card2">
+        <h3>회전·반전</h3>
+        <div class="row2"><button class="btn sm" data-rot="x,90">X 90°</button><button class="btn sm" data-rot="y,90">Y 90°</button><button class="btn sm" data-rot="z,90">Z 90°</button><button class="btn sm" data-rot="x,180">뒤집기</button></div>
+        <div class="grid3" style="margin-top:8px"><div><label>축</label><select id="rAx"><option value="x">X</option><option value="y">Y</option><option value="z" selected>Z</option></select></div><div><label>각도 °</label><input type="number" id="rDeg" value="15" step="1"></div><button class="btn sm" id="bRot">회전</button></div>
+        <div class="row2"><button class="btn sm" id="bMirror">좌우 반전 (X)</button></div>
+      </div>
+      <div class="card2">
+        <h3>자르기 <small>잘린 면은 막아서 닫힌 모양 유지</small></h3>
+        <div class="seg" id="segAxis"><button data-v="2" class="on">높이 Z</button><button data-v="0">X</button><button data-v="1">Y</button></div>
+        <div class="fld"><label>자를 위치 (mm)</label><input type="number" id="nCut" step="0.1"><input type="range" id="rCut" step="0.01"></div>
+        <div class="seg" id="segKeep"><button data-v="0" class="on">아래쪽 남기기</button><button data-v="1">위쪽 남기기</button></div>
+        <div class="grid3"><div style="grid-column:span 2"><label>잘린 면 색</label><select id="capSlot"></select></div><button class="btn sm pri" id="bCut">자르기</button></div>
+        <div class="row2"><button class="btn sm" id="bFlat">바닥 0.3mm 깎아 평평하게</button></div>
+        <p class="hint">반투명 판이 자를 위치예요. 슬라이더를 움직여 확인하세요.</p>
+      </div>
+      <div class="card2">
+        <h3>조각 붓 <small>도구 막대의 ‘조각’</small></h3>
+        <div class="seg" id="segSculpt"><button data-v="up" class="on">올리기</button><button data-v="down">누르기</button><button data-v="smooth">매끈하게</button></div>
+        <div class="fld"><label>크기 (지름 mm)</label><input type="number" id="nSc" step="0.1" min="0.5"><input type="range" id="rSc" min="0.5" max="40" step="0.1"></div>
+        <div class="fld"><label>세기<button class="rec" data-rec="scs" data-v="0.3">추천 0.3</button></label><input type="number" id="nScs" step="0.05" min="0.05" max="1"><input type="range" id="rScs" min="0.05" max="1" step="0.05"></div>
+        <p class="hint">면이 거칠면 ‘세밀하게 칠하기’에서 먼저 면을 쪼개면 결과가 부드러워요. 매끈하게는 울퉁불퉁한 표면을 다듬습니다.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="pane" id="p-fil" hidden>
+    <div class="card2">
+      <h3>필라멘트 슬롯 <small id="filSrc"></small></h3>
+      <div class="flist" id="flist"></div>
+      <div class="row2"><button class="btn sm" id="bAddSlot">슬롯 추가</button></div>
+      <p class="hint">색을 바꾸면 저장할 때 프로젝트의 필라멘트 색과 플러시 양에 반영돼요. 추가한 슬롯은 마지막 PLA 슬롯의 재질 설정을 복사하고, 목록에서 PLA Basic/Matte 색을 고르면 그 재질의 공식 설정이 들어가요.</p>
+    </div>
+    <div class="card2" id="pickCard" hidden>
+      <h3 id="pickT">색 고르기</h3>
+      <div class="seg" id="segLine"><button data-v="Basic" class="on">PLA Basic</button><button data-v="Matte">PLA Matte</button></div>
+      <div class="pick" id="pick"></div>
+      <div class="grid3" style="margin-top:10px"><div style="grid-column:span 2"><label>직접 입력 (#RRGGBB)</label><input type="text" id="hexIn" maxlength="7" style="text-align:left"></div><button class="btn sm" id="bHex">적용</button></div>
+    </div>
+  </div>
+
+  <div class="pane" id="p-info" hidden>
+    <div class="card2"><h3>파일</h3><dl id="fileInfo"><dt>상태</dt><dd>열린 파일 없음</dd></dl></div>
+    <div class="card2"><h3>객체 목록</h3><div class="olist" id="olist"></div></div>
+    <div class="card2"><h3>칠한 면</h3><div class="stat" id="stat"></div></div>
+    <div class="card2"><h3>조작법</h3>
+      <dl><dt>한 손가락</dt><dd>회전 모드: 돌려보기 · 도구 모드: 칠하기</dd><dt>두 손가락</dt><dd>확대·축소, 회전</dd><dt>S펜</dt><dd>도구 모드에서 칠하기</dd><dt>마우스</dt><dd>왼쪽: 도구 · 오른쪽: 회전 · 휠: 확대</dd><dt>단축키</dt><dd>Ctrl+Z 되돌리기 · Ctrl+Y 다시 · [ ] 붓 크기</dd></dl>
+    </div>
+  </div>
+
+  <div class="savebar"><small id="saveInfo">저장하면 Bambu Studio에서 바로 열 수 있는 3MF가 만들어져요.</small><button class="btn pri" id="bSave2" disabled>3MF 저장</button></div>
+</aside>
+</div>
+</div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.7.6/build/index.module.js"}}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/libtess@1.2.2/libtess.min.js"></script>
+<script>/*BAMBU_JS*/</script>
+<script type="application/json" id="bdata">/*BAMBU_DATA*/</script>
+<script type="module">/*APP_JS*/</script>
+</body>
+</html>
