@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.first.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -32,5 +32,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
+      - name: 잠깐 기다리기 (올린 파일이 등록될 때까지)
+        run: sleep 15
+      - id: first
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: 실패하면 다시 시도 전 대기
+        if: steps.first.outcome == 'failure'
+        run: sleep 30
       - id: deployment
+        if: steps.first.outcome == 'failure'
         uses: actions/deploy-pages@v4
