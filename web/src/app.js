@@ -26,7 +26,7 @@ let themePref = 'auto'; try { themePref = localStorage.getItem('e3mf-theme') || 
 // ---------------- 알림·진행 ----------------
 let toastT = 0;
 const toast = (m, ms) => { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms || 2600); };
-const busy = (on, txt, p) => { $('busy').classList.toggle('on', !!on); if (txt) $('busyT').textContent = txt; $('busyB').style.width = ((p || 0) * 100).toFixed(0) + '%'; };
+const busy = window.__busy = (on, txt, p) => { $('busy').classList.toggle('on', !!on); if (txt) $('busyT').textContent = txt; $('busyB').style.width = ((p || 0) * 100).toFixed(0) + '%'; };
 const frame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
 
 // ---------------- 3D 장면 ----------------
@@ -113,7 +113,7 @@ function refreshPositions(M, tris) {
 
 // ---------------- 파일 열기 ----------------
 const fileIn = $('fileIn');
-$('bOpen').onclick = $('bOpen2').onclick = () => fileIn.click();
+$('bOpen2').onclick = () => fileIn.click();
 fileIn.onchange = () => { const f = fileIn.files[0]; fileIn.value = ''; if (f) openFile(f); };
 view.addEventListener('dragover', e => { e.preventDefault(); view.classList.add('drop'); });
 view.addEventListener('dragleave', () => view.classList.remove('drop'));
@@ -234,7 +234,7 @@ async function loadZip(fileOrBlob, name, generated) {
   while (S.pal.length < maxS) S.pal.push({ hex: '#888888', type: 'PLA', id: '' });
   S.origHex = S.pal.map(p => p.hex); S.palChanged = false; linByte.clear();
   S.proj = { zip, name, rootPath, files, settings, msText, generated, plain: !settings };
-  S.meshes = list; S.undo = []; S.redo = [];
+  S.meshes = list; S.undo = []; S.redo = []; if (typeof rev !== 'undefined') { savedRev = rev; autoBadge(); }
   // 화면에 올리기
   const plates = new Set();
   for (const M of list) {
@@ -316,6 +316,7 @@ function updateChip() {
 // ---------------- 도구 바 ----------------
 document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 function setTool(t) {
+  if (t === 'pick' && S.tool !== 'pick') S.prevTool = S.tool === 'view' ? 'brush' : S.tool;
   S.tool = t;
   document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t));
   applyControlMode();
@@ -412,7 +413,7 @@ function renderSlots() {
 }
 
 // ---------------- 실행취소 ----------------
-function pushUndo(u) { S.undo.push(u); if (S.undo.length > 60) S.undo.shift(); let g = 0; for (let i = S.undo.length - 1; i >= 0; i--) if (S.undo[i].type === 'geom' && ++g > 6) { S.undo.splice(0, i + 1); break; } S.redo = []; updateUndo(); }
+function pushUndo(u) { bump(); S.undo.push(u); if (S.undo.length > 60) S.undo.shift(); let g = 0; for (let i = S.undo.length - 1; i >= 0; i--) if (S.undo[i].type === 'geom' && ++g > 6) { S.undo.splice(0, i + 1); break; } S.redo = []; updateUndo(); }
 function updateUndo() { $('bUndo').disabled = !S.undo.length; $('bRedo').disabled = !S.redo.length; }
 function applyU(u, back) {
   const M = u.M;
@@ -432,13 +433,14 @@ function applyU(u, back) {
   M.dirty = true;
   if (S.sel === M) select(M); renderInfo();
 }
-function undo() { const u = S.undo.pop(); if (!u) return; if (u.type === 'fn') u.undo(); else applyU(u, true); S.redo.push(u); updateUndo(); toast('되돌렸어요: ' + u.label, 1400); }
-function redo() { const u = S.redo.pop(); if (!u) return; if (u.type === 'fn') u.redo(); else applyU(u, false); S.undo.push(u); updateUndo(); toast('다시 실행: ' + u.label, 1400); }
+function undo() { const u = S.undo.pop(); if (!u) return; bump(); if (u.type === 'fn') u.undo(); else applyU(u, true); S.redo.push(u); updateUndo(); toast('되돌렸어요: ' + u.label, 1400); }
+function redo() { const u = S.redo.pop(); if (!u) return; bump(); if (u.type === 'fn') u.redo(); else applyU(u, false); S.undo.push(u); updateUndo(); toast('다시 실행: ' + u.label, 1400); }
 $('bUndo').onclick = undo; $('bRedo').onclick = redo;
 addEventListener('keydown', e => {
   if (e.target.matches('input,select,textarea')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); }
+  else if (e.key === 'i' || e.key === 'I') setTool('pick');
   else if (e.key === '[') { S.brush = Math.max(0.2, S.brush / 1.2); showBrush(); savePrefs(); }
   else if (e.key === ']') { S.brush = S.brush * 1.2; showBrush(); savePrefs(); }
 });
@@ -602,6 +604,12 @@ view.addEventListener('pointerdown', e => {
   active = e.pointerId;
   if (S.tool === 'brush') { beginStroke(h.object.userData.M); prevDab = dab(h, null); }
   else if (S.tool === 'fill') { fillAt(h); active = null; }
+  else if (S.tool === 'pick') {
+    const M = h.object.userData.M, st = M.paint[h.faceIndex] || M.ext || 1;
+    S.slot = st; renderSlots(); updateCur(); active = null;
+    const p = S.pal[st - 1]; toast('스포이드: ' + st + '번 색' + (p ? ' (' + (colorName(p.hex, p.line) || p.hex) + ')' : '') + '을 골랐어요. 붓으로 바꿨어요', 2200);
+    setTool(S.prevTool && S.prevTool !== 'pick' ? S.prevTool : 'brush');
+  }
   else if (S.tool === 'sculpt') { sculpt.on = true; sculpt.M = h.object.userData.M; sculpt.old = new Map(); sculpt.tris = new Set(); sculptDab(h); }
 }, true);
 view.addEventListener('pointermove', e => {
@@ -612,7 +620,7 @@ view.addEventListener('pointermove', e => {
   if (h) {
     const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 0, 1);
     ring.position.copy(h.point).addScaledVector(n, 0.05); ring.lookAt(h.point.clone().add(n));
-    const rr = (S.tool === 'sculpt' ? S.sc : S.brush) / 2; ring.scale.setScalar(S.tool === 'fill' ? 1.2 : rr);
+    const rr = (S.tool === 'sculpt' ? S.sc : S.brush) / 2; ring.scale.setScalar(S.tool === 'fill' || S.tool === 'pick' ? 1.2 : rr);
     ring.visible = true;
   } else ring.visible = false;
   need = true;
@@ -839,7 +847,7 @@ function useColor(hex, line) {
     S.pal.push({ hex, type: ft ? (ft.info || {}).filament_type || 'PLA' : srcP.type || 'PLA', id: ft ? ft.p : srcP.id || '', line: line || null, added: true }); S.palChanged = true; linByte.clear();
     i = S.pal.length - 1; toast((i + 1) + '번 필라멘트로 추가했어요. 이제 칠하세요', 2400);
   } else toast((i + 1) + '번 필라멘트와 같은 색이에요. 그 칸으로 칠해요', 2200);
-  S.slot = i + 1; renderSlots(); renderFil(); updateCur(); $('pickCard').hidden = true;
+  bump(); S.slot = i + 1; renderSlots(); renderFil(); updateCur(); $('pickCard').hidden = true;
   if (S.tool !== 'brush' && S.tool !== 'fill') setTool('brush');
 }
 function choose(hex, line) { if (pickMode === 'edit') setSlotColor(pickFor, hex, line); else useColor(hex, line); }
@@ -919,7 +927,7 @@ $('bSlotColor').onclick = () => openPick(S.slot, 'edit');
 $('bSlotAdd').onclick = () => openPick(0, 'use');
 function setSlotColor(slot, hex, line) {
   if (!slot) return;
-  S.pal[slot - 1].hex = hex.toUpperCase(); S.pal[slot - 1].line = line || null; if (line && FILBY[line]) { S.pal[slot - 1].type = (FILBY[line].info || {}).filament_type || S.pal[slot - 1].type; S.pal[slot - 1].id = FILBY[line].p || S.pal[slot - 1].id; } $('cOld').style.background = S.pal[slot - 1].hex; S.palChanged = true; linByte.clear();
+  bump(); S.pal[slot - 1].hex = hex.toUpperCase(); S.pal[slot - 1].line = line || null; if (line && FILBY[line]) { S.pal[slot - 1].type = (FILBY[line].info || {}).filament_type || S.pal[slot - 1].type; S.pal[slot - 1].id = FILBY[line].p || S.pal[slot - 1].id; } $('cOld').style.background = S.pal[slot - 1].hex; S.palChanged = true; linByte.clear();
   for (const M of S.meshes) recolor(M);
   renderSlots(); renderFil(); renderInfo(); $('pickCard').hidden = true; toast(slot + '번 칸 색을 바꿨어요', 1600);
 }
@@ -950,8 +958,15 @@ function renderInfo() {
 // ---------------- 저장 ----------------
 let DL = null;
 try { if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { DL = d; }).catch(() => {}); } catch (e) {}
-$('bSave').onclick = () => save();
-async function buildBlob() {
+
+let building = null;
+async function buildBlob(quiet) {
+  while (building) { try { await building; } catch (e) {} }
+  let release; building = new Promise(r => release = r);
+  const busy = quiet ? (() => {}) : window.__busy;
+  try { return await buildBlobInner(quiet, busy); } finally { building = null; release(); }
+}
+async function buildBlobInner(quiet, busy) {
   if (stroke.on) endStroke(); if (sculpt.on) endSculpt();
   const P = S.proj, zip = P.zip;
   try {
@@ -1035,7 +1050,7 @@ async function buildBlob() {
     // 4) 오래된 슬라이스 결과 제거
     Object.keys(zip.files).forEach(k => { if (/^Metadata\/plate_\d+\.gcode(\.md5)?$/i.test(k)) zip.remove(k); });
     busy(1, '압축하는 중…', 0.55); await frame();
-    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } }, m => { $('busyB').style.width = (55 + m.percent * 0.43).toFixed(0) + '%'; });
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 6 } }, m => { if (!quiet) $('busyB').style.width = (55 + m.percent * 0.43).toFixed(0) + '%'; });
     busy(0);
     return blob;
   } catch (e) { busy(0); throw e; }
@@ -1354,6 +1369,96 @@ $('bSimp').onclick = async () => {
 };
 
 
+
+// ---------------- 열기·저장 선택 메뉴 ----------------
+function popMenu(anchor, items) {
+  closeMenu();
+  const m = document.createElement('div'); m.className = 'menu glass'; m.id = 'popMenu';
+  items.forEach(it => {
+    if (it.sep) { const h = document.createElement('div'); h.className = 'msep'; m.append(h); return; }
+    const b = document.createElement(it.toggle ? 'label' : 'button'); b.className = 'mi' + (it.dim ? ' dim' : '');
+    const ic = document.createElement('span'); ic.className = 'mic'; ic.innerHTML = it.icon || '';
+    const tx = document.createElement('span'); tx.className = 'mtx'; const t1 = document.createElement('b'); t1.textContent = it.label; tx.append(t1);
+    if (it.sub) { const t2 = document.createElement('small'); t2.textContent = it.sub; tx.append(t2); }
+    b.append(ic, tx);
+    if (it.toggle) { const c = document.createElement('input'); c.type = 'checkbox'; c.className = 'sw2'; c.checked = it.checked; c.disabled = !!it.disabled; c.onchange = () => it.onchange(c.checked); b.append(c); }
+    else b.onclick = () => { closeMenu(); it.onclick(); };
+    m.append(b);
+  });
+  document.body.append(m);
+  const r = anchor.getBoundingClientRect(), w = m.offsetWidth;
+  m.style.top = (r.bottom + 8) + 'px'; m.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.right - w)) + 'px';
+  setTimeout(() => addEventListener('pointerdown', outside, true), 0);
+}
+function outside(e) { const m = $('popMenu'); if (m && !m.contains(e.target)) closeMenu(); }
+function closeMenu() { const m = $('popMenu'); if (m) m.remove(); removeEventListener('pointerdown', outside, true); }
+const ICO = {
+  dev: '<svg viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2.5"/><path d="M10 18h4"/></svg>',
+  cloud: '<svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.5 1.6A3.8 3.8 0 0 1 17.5 18z"/></svg>',
+  auto: '<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg>',
+  sample: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="13" rx="8" ry="5.5"/></svg>'
+};
+$('bOpen').onclick = () => popMenu($('bOpen'), [
+  { icon: ICO.dev, label: '이 기기에서 열기', sub: '3MF · STL · OBJ 파일 고르기', onclick: () => fileIn.click() },
+  { icon: ICO.cloud, label: '클라우드에서 열기', sub: me ? '내 클라우드 파일 목록' : '로그인하고 내 파일 열기', onclick: () => showTab('cloud') },
+  { sep: 1 },
+  { icon: ICO.sample, label: '연습용 모델', sub: '바로 칠해 보기', onclick: () => $('bSample').click() }
+]);
+$('bSave').onclick = () => {
+  const can = !!me && cloudReady();
+  popMenu($('bSave'), [
+    { icon: ICO.dev, label: '이 기기에 파일로 저장', sub: baseName() + '_수정.3mf', onclick: () => save() },
+    { icon: ICO.cloud, label: '클라우드에 저장', sub: can ? '‘' + cloudName() + '’ 이름으로 (같은 이름은 덮어쓰기)' : '로그인이 필요해요', onclick: () => can ? cloudSaveNow(false) : showTab('cloud') },
+    { sep: 1 },
+    { toggle: 1, icon: ICO.auto, label: '클라우드 자동 저장', sub: can ? '고칠 때마다 30초 뒤 자동으로 올려요' : '클라우드에 로그인하면 쓸 수 있어요', checked: autoOn && can, disabled: !can, onchange: v => setAuto(v) }
+  ]);
+};
+// ---------------- 클라우드 자동 저장 ----------------
+let rev = 0, savedRev = 0, autoOn = false, autoT = 0, autoBusy = false;
+try { autoOn = localStorage.getItem('bodam-auto') === '1'; } catch (e) {}
+function bump() { rev++; scheduleAuto(); }
+const cloudName = () => ((S.proj && S.proj.cloud) || ($('cName') && $('cName').value.trim()) || baseName()).replace(/\.3mf$/i, '');
+function setAuto(v) {
+  autoOn = v; try { localStorage.setItem('bodam-auto', v ? '1' : '0'); } catch (e) {}
+  toast(v ? '자동 저장을 켰어요. ‘' + cloudName() + '’ 이름으로 클라우드에 올려요' : '자동 저장을 껐어요', 2600);
+  autoBadge(); if (v) { rev++; scheduleAuto(2000); }
+}
+function scheduleAuto(ms) {
+  clearTimeout(autoT); autoBadge();
+  if (!autoOn || !me || !S.proj || rev === savedRev) return;
+  autoT = setTimeout(autoRun, ms || 30000);
+}
+async function autoRun() {
+  if (!autoOn || !me || !S.proj || rev === savedRev) return;
+  if (stroke.on || sculpt.on || $('busy').classList.contains('on') || autoBusy) { scheduleAuto(8000); return; }
+  autoBusy = true; autoBadge('저장 중…');
+  const r0 = rev;
+  try { await cloudSaveNow(true); savedRev = Math.max(savedRev, r0); autoBadge(); }
+  catch (e) { console.error(e); autoBadge('자동 저장 실패'); toast('자동 저장 실패: ' + errKo(e), 3500); }
+  finally { autoBusy = false; if (rev !== savedRev) scheduleAuto(); }
+}
+async function cloudSaveNow(quiet) {
+  const name = cloudName(); if (!name) return;
+  const r0 = rev;
+  try {
+    const blob = await buildBlob(quiet);
+    if (!quiet) busy(1, '클라우드에 올리는 중…', 0.7);
+    await cloudPut(name, blob);
+    if (!quiet) busy(0);
+    S.proj.cloud = name; if ($('cName')) $('cName').value = name; savedRev = Math.max(savedRev, r0);
+    lastSaved = new Date(); autoBadge();
+    if (!quiet) { toast('클라우드에 저장했어요: ' + name, 2400); if (curTab === 'cloud') cloudList(); }
+  } catch (e) { if (!quiet) { busy(0); toast('클라우드 저장 실패: ' + errKo(e), 4500); } else throw e; }
+}
+let lastSaved = null;
+function autoBadge(msg) {
+  const b = $('autoBadge'); if (!b) return;
+  const on = autoOn && !!me && !!S.proj;
+  b.hidden = !on && !msg;
+  if (!on && !msg) return;
+  b.textContent = msg || (rev !== savedRev ? '자동 저장 대기' : lastSaved ? '자동 저장됨 ' + lastSaved.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' }) : '자동 저장 켜짐');
+  b.classList.toggle('pend', !msg && rev !== savedRev);
+}
 // ---------------- 클라우드 (Supabase: 이메일 로그인 + 내 파일 보관함) ----------------
 const CLOUD = (() => { try { return JSON.parse($('cloudCfg').textContent); } catch (e) { return {}; } })();
 const BUCKET = 'models', MAXB = 50 * 1024 * 1024, PART = 40 * 1024 * 1024;
@@ -1377,7 +1482,7 @@ async function cloudInit() {
   if (!cloudReady()) { cloudView(); return; }
   sb = window.supabase.createClient(CLOUD.url, CLOUD.key, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'bodam-cloud' } });
   const { data } = await sb.auth.getSession(); me = data && data.session ? data.session.user : null;
-  sb.auth.onAuthStateChange((ev, session) => { me = session ? session.user : null; cloudView(); if (me && curTab === 'cloud') cloudList(); });
+  sb.auth.onAuthStateChange((ev, session) => { me = session ? session.user : null; cloudView(); autoBadge(); scheduleAuto(); if (me && curTab === 'cloud') cloudList(); });
   cloudView();
 }
 async function cloudList() {
@@ -1473,12 +1578,7 @@ $('bSignUp').onclick = async () => {
 };
 $('bSignOut').onclick = async () => { await sb.auth.signOut(); me = null; cloudView(); toast('로그아웃했어요', 1500); };
 $('bCloudRe').onclick = () => cloudList();
-$('bCloudSave').onclick = async () => {
-  if (!S.proj) return toast('먼저 파일을 여세요');
-  const name = ($('cName').value || baseName()).replace(/\.3mf$/i, '').trim(); if (!name) return;
-  try { const blob = await buildBlob(); busy(1, '클라우드에 올리는 중…', 0.7); await cloudPut(name, blob); busy(0); S.proj.cloud = name; toast('클라우드에 저장했어요: ' + name, 2400); cloudList(); }
-  catch (e) { busy(0); console.error(e); toast('클라우드 저장 실패: ' + errKo(e), 4500); }
-};
+$('bCloudSave').onclick = () => { if (!S.proj) return toast('먼저 파일을 여세요'); const n = ($('cName').value || baseName()).replace(/\.3mf$/i, '').trim(); if (S.proj) S.proj.cloud = n; cloudSaveNow(false); };
 $('bCloudUp').onclick = () => $('cloudIn2').click();
 $('cloudIn2').onchange = async () => {
   const fs = [...$('cloudIn2').files]; $('cloudIn2').value = ''; let ok = 0;
@@ -1527,7 +1627,7 @@ if (APP) {
   setTimeout(() => { try { APP.checkUpdate(true); } catch (e) {} }, 2500);
   setTimeout(() => { try { const n = APP.pendingName(); if (n) openPending(n); } catch (e) {} }, 300);
 }
-window.__e3mf = { cloud: { put: (n, b) => cloudPut(n, b), get: k => cloudGet(k), key: n => keyOf(n), list: () => cloudList() }, S, openFile, loadZip, save, select, setTool, pick, camera, renderer, scene, dab, fillAt, doCut, applyWorldLinear, deliver };
+window.__e3mf = { autoRun: () => autoRun(), autoState: () => ({ rev, savedRev, autoOn }), cloud: { put: (n, b) => cloudPut(n, b), get: k => cloudGet(k), key: n => keyOf(n), list: () => cloudList() }, S, openFile, loadZip, save, select, setTool, pick, camera, renderer, scene, dab, fillAt, doCut, applyWorldLinear, deliver };
 renderSlots(); updateCur();
 { const sp = $('splash'), t0 = performance.now(); const hide = () => { sp.classList.add('out'); setTimeout(() => sp.remove(), 600); }; setTimeout(hide, Math.max(0, (APP ? 1300 : 700) - (performance.now() - t0))); }
 }
