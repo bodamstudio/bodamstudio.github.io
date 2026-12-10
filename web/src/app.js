@@ -1365,7 +1365,7 @@ function cloudView() {
   document.querySelectorAll('.pcweb').forEach(e => e.hidden = /github\.io$/.test(location.hostname));
   const ok = cloudReady();
   $('cloudOff').hidden = ok; $('cloudLogin').hidden = !ok || !!me; $('cloudIn').hidden = !ok || !me;
-  if (!ok) $('cloudOffMsg').textContent = inArtifact ? '이 미리보기 화면은 외부 연결이 막혀 있어요. 클라우드는 Bodam Studio 앱이나 PC용 웹 주소(alpacahyunwoo.github.io/3mf-editor)에서 써요.' : (CLOUD.url && CLOUD.key ? '클라우드 연결을 불러오지 못했어요. 인터넷 연결을 확인한 뒤 앱을 다시 열어 주세요.' : '클라우드 연결 정보가 아직 들어가지 않았어요.');
+  if (!ok) $('cloudOffMsg').textContent = inArtifact ? '이 미리보기 화면은 외부 연결이 막혀 있어요. 클라우드는 Bodam Studio 앱이나 PC용 웹 주소(bodamstudio.github.io)에서 써요.' : (CLOUD.url && CLOUD.key ? '클라우드 연결을 불러오지 못했어요. 인터넷 연결을 확인한 뒤 앱을 다시 열어 주세요.' : '클라우드 연결 정보가 아직 들어가지 않았어요.');
   if (me) { $('cWho').textContent = (me.email || '로그인됨') + (isAdmin() ? ' · 관리자(용량 제한 없음)' : ''); $('bCloudSave').disabled = !S.proj; if (!$('cName').value && S.proj) $('cName').value = baseName(); }
 }
 const enc64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
