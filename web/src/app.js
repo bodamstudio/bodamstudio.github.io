@@ -1035,4 +1035,5 @@ if (APP) {
 }
 window.__e3mf = { S, openFile, loadZip, save, select, setTool, pick, camera, renderer, scene, dab, fillAt, doCut, applyWorldLinear, deliver };
 renderSlots(); updateCur();
+{ const sp = $('splash'), t0 = performance.now(); const hide = () => { sp.classList.add('out'); setTimeout(() => sp.remove(), 600); }; setTimeout(hide, Math.max(0, (APP ? 1300 : 700) - (performance.now() - t0))); }
 }
