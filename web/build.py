@@ -59,6 +59,9 @@ elif mode == 'pages':
         shutil.copy(os.path.join(IC, n), os.path.join(out, n))
     page = page.replace('<!--MANIFEST-->', '<link rel="manifest" href="manifest.webmanifest">')
     open(os.path.join(out, '.nojekyll'), 'w').close()
+    import hashlib
+    ver = hashlib.sha1(page.encode()).hexdigest()[:10]
+    open(os.path.join(out, 'sw.js'), 'w', encoding='utf-8').write(open(os.path.join(ROOT, 'web', 'sw.js'), encoding='utf-8').read().replace('__VER__', ver))
 else:
     out = os.path.join(ROOT, 'dist')
     os.makedirs(out, exist_ok=True)

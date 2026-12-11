@@ -9,6 +9,9 @@ const BD = JSON.parse($('bdata').textContent);
 const tess = makeTess(window.libtess);
 const BP = window.BambuProject;
 
+// 아이패드·아이폰 (iPadOS 사파리는 Mac 처럼 보여서 터치 수로도 판별)
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const STANDALONE = !!(window.navigator.standalone || (window.matchMedia && matchMedia('(display-mode: standalone)').matches));
 // ---------------- 상태 ----------------
 const S = {
   proj: null, meshes: [], sel: null, tool: 'view', slot: 1, brush: 2, front: true, penOnly: false,
@@ -600,7 +603,7 @@ function isToolPointer(e) {
 view.addEventListener('pointerdown', e => {
   if (!S.meshes.length || e.target !== renderer.domElement && !e.target.closest('canvas')) return;
   pointers.set(e.pointerId, e.pointerType);
-  if (e.pointerType === 'pen' && !S.penOnly && !S._penSeen) { S._penSeen = true; S.penOnly = true; $('cPen').checked = true; applyControlMode(); savePrefs(); toast('S펜을 감지했어요. 이제 펜으로 칠하고 손가락으로 돌려 보세요.', 3500); }
+  if (e.pointerType === 'pen' && !S.penOnly && !S._penSeen) { S._penSeen = true; S.penOnly = true; $('cPen').checked = true; applyControlMode(); savePrefs(); toast((IOS ? '애플펜슬' : 'S펜') + '을 감지했어요. 이제 펜으로 칠하고 손가락으로 돌려 보세요.', 3500); }
   downAt = { x: e.clientX, y: e.clientY, t: performance.now(), tool: false };
   if (pointers.size > 1) {
     // 두 번째 손가락: 칠하던 것을 멈추고, 방금 시작한 짧은 칠은 취소 (확대·회전 제스처)
@@ -1072,6 +1075,27 @@ async function save() {
   catch (e) { console.error(e); busy(0); toast('저장 실패: ' + (e.message || e), 5000); }
 }
 const APP = window.Android || null;
+// 범용 확인 창 (제목, 내용, 아니오, 예) → true/false
+async function askBox(title, msg, no, yes) {
+  $('askT').textContent = title; $('askMsg').textContent = msg; $('askNo').textContent = no; $('askYes').textContent = yes;
+  $('askModal').hidden = false;
+  const ans = await new Promise(res => { $('askYes').onclick = () => res(true); $('askNo').onclick = $('askX').onclick = () => res(false); });
+  $('askModal').hidden = true; return ans;
+}
+// 아이패드·아이폰: 공유 창(→ ‘파일에 저장’, AirDrop, Bambu Handy 등)으로 넘김. 공유는 터치 직후에만 열려서 버튼을 한 번 더 누르게 함
+async function deliverIOS(blob, name) {
+  const file = new File([blob], name, { type: 'application/octet-stream' });
+  const canShare = navigator.canShare && navigator.canShare({ files: [file] });
+  const mb = (blob.size / 1048576).toFixed(1);
+  if (!await askBox('저장 준비 완료', '‘' + name + '’ (' + mb + 'MB) — ' + (canShare ? '다음 창에서 ‘파일에 저장’을 누르면 파일 앱(iCloud Drive·나의 iPad)에 저장돼요. AirDrop으로 PC에 보내도 돼요.' : '다운로드로 저장해요. 저장된 파일은 파일 앱 → 다운로드에 있어요.'), '취소', canShare ? '파일에 저장 · 공유' : '내려받기')) return false;
+  if (canShare) {
+    try { await navigator.share({ files: [file], title: name }); toast('저장했어요', 2000); return true; }
+    catch (e) { if (e && e.name === 'AbortError') { toast('저장을 취소했어요', 1800); return false; } }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 120000);
+  toast('내려받았어요 (파일 앱 → 다운로드)', 2600); return true;
+}
 async function deliver(blob, name) {
   if (APP) {
     busy(1, '파일 넘기는 중…', 0); await frame();
@@ -1091,6 +1115,7 @@ async function deliver(blob, name) {
       } else if (e && e.code === 'declined') return false;
     }
   }
+  if (IOS) return deliverIOS(blob, name);
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   toast('저장했어요', 2000); return true;
@@ -1944,11 +1969,7 @@ async function askDeleteAuto() {
   let found = false;
   try { const { data } = await sb.storage.from(BUCKET).list(me.id, { limit: 1000 }); found = (data || []).some(o => o.name === file); } catch (e) {}
   if (!found) return;
-  $('askT').textContent = '자동 저장 파일 정리';
-  $('askMsg').textContent = '최종 저장을 마쳤어요. 클라우드에 남아 있는 ‘' + name + '.3mf’ 자동 저장 파일을 지울까요?';
-  $('askModal').hidden = false;
-  const ans = await new Promise(res => { $('askYes').onclick = () => res(1); $('askNo').onclick = $('askX').onclick = () => res(0); });
-  $('askModal').hidden = true;
+  const ans = await askBox('자동 저장 파일 정리', '최종 저장을 마쳤어요. 클라우드에 남아 있는 ‘' + name + '.3mf’ 자동 저장 파일을 지울까요?', '남겨두기', '지우기');
   if (!ans) return toast('자동 저장 파일을 남겨 뒀어요', 1800);
   try {
     const { error } = await sb.storage.from(BUCKET).remove([key]); await removeParts(key); if (error) throw error;
@@ -2135,4 +2156,19 @@ if (APP) {
 window.__e3mf = { autoRun: () => autoRun(), autoState: () => ({ rev, savedRev, autoOn }), cloud: { put: (n, b) => cloudPut(n, b), get: k => cloudGet(k), key: n => keyOf(n), list: () => cloudList() }, S, openFile, loadZip, save, select, setTool, pick, camera, renderer, scene, dab, fillAt, doCut, applyWorldLinear, deliver };
 renderSlots(); updateCur();
 { const sp = $('splash'), t0 = performance.now(); const hide = () => { sp.classList.add('out'); setTimeout(() => sp.remove(), 600); }; setTimeout(hide, Math.max(0, (APP ? 1300 : 700) - (performance.now() - t0))); }
+// ---------------- 아이패드(사파리) 웹 앱 ----------------
+if (IOS) {
+  for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+  let lastTouch = 0;
+  document.addEventListener('touchend', e => { const t = Date.now(); if (t - lastTouch < 320 && !e.target.closest('input,textarea,select')) e.preventDefault(); lastTouch = t; }, { passive: false });
+  if (!APP && !window.claude && !STANDALONE) {
+    let shown = false; try { shown = localStorage.getItem('bodam-a2hs') === '1'; } catch (e) {}
+    if (!shown) setTimeout(() => { toast('공유 버튼 → ‘홈 화면에 추가’를 누르면 전체화면 앱처럼 쓸 수 있어요', 6500); try { localStorage.setItem('bodam-a2hs', '1'); } catch (e) {} }, 2500);
+  }
+}
+// 인터넷이 없어도 열리게 (PC용 웹·아이패드 홈 화면 앱)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && !APP && !window.claude && !/\/dist\//.test(location.pathname)) {
+  const reg = () => navigator.serviceWorker.register('sw.js').catch(() => {});
+  if (document.readyState === 'complete') reg(); else addEventListener('load', reg);
+}
 }
