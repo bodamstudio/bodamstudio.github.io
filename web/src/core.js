@@ -54,29 +54,38 @@ export function parseMesh(b, s, e) {
   while (i < e) {
     if (b[i] !== 60) { i++; continue; }
     if (b[i + 1] === 118 && b[i + 2] === 101 && b[i + 3] === 114 && b[i + 4] === 116 && b[i + 5] === 101 && b[i + 6] === 120 && b[i + 7] <= 32) {
-      i += 7; let x = 0, y = 0, z = 0;
+      i += 7; let x = 0, y = 0, z = 0, cut = false;
       for (;;) {
-        while (b[i] <= 32) i++;
-        const c = b[i]; if (c === 47 || c === 62 || i >= e) break;
-        const n0 = i; while (b[i] !== 61 && b[i] > 32) i++;
-        const nl = i - n0, ch = b[n0]; while (b[i] !== 34 && b[i] !== 39) i++;
+        while (i < e && b[i] <= 32) i++;
+        if (i >= e) { cut = true; break; }
+        const c = b[i]; if (c === 47 || c === 62) break;
+        const n0 = i; while (i < e && b[i] !== 61 && b[i] > 32) i++;
+        const nl = i - n0, ch = b[n0]; while (i < e && b[i] !== 34 && b[i] !== 39) i++;
+        if (i >= e) { cut = true; break; } // 잘린 태그: 따옴표가 없으면 빠져나온다
         const q = b[i]; i++;
         if (nl === 1) { const v = pnum(b, i); i = P; if (ch === 120) x = v; else if (ch === 121) y = v; else if (ch === 122) z = v; }
-        while (b[i] !== q) i++; i++;
+        while (i < e && b[i] !== q) i++;
+        if (i >= e) { cut = true; break; } // 잘린 태그: 닫는 따옴표가 없으면 빠져나온다
+        i++;
       }
+      if (cut) continue; // 반쯤 읽힌 정점은 넣지 않는다
       if (nv * 3 + 3 > pos.length) { const t = new Float32Array(pos.length * 2); t.set(pos); pos = t; }
       pos[nv * 3] = x; pos[nv * 3 + 1] = y; pos[nv * 3 + 2] = z; nv++;
       continue;
     }
     if (b[i + 1] === 116 && b[i + 2] === 114 && b[i + 3] === 105 && b[i + 4] === 97 && b[i + 5] === 110 && b[i + 6] === 103 && b[i + 7] === 108 && b[i + 8] === 101 && b[i + 9] <= 32) {
-      i += 9; let a = 0, bb = 0, cc = 0, st = 0;
+      i += 9; let a = 0, bb = 0, cc = 0, st = 0, cut = false;
       for (;;) {
-        while (b[i] <= 32) i++;
-        const c = b[i]; if (c === 47 || c === 62 || i >= e) break;
-        const n0 = i; while (b[i] !== 61 && b[i] > 32) i++;
-        const nl = i - n0; while (b[i] !== 34 && b[i] !== 39) i++;
+        while (i < e && b[i] <= 32) i++;
+        if (i >= e) { cut = true; break; }
+        const c = b[i]; if (c === 47 || c === 62) break;
+        const n0 = i; while (i < e && b[i] !== 61 && b[i] > 32) i++;
+        const nl = i - n0; while (i < e && b[i] !== 34 && b[i] !== 39) i++;
+        if (i >= e) { cut = true; break; } // 잘린 태그: 따옴표가 없으면 빠져나온다
         const q = b[i]; i++; const v0 = i;
-        while (b[i] !== q) i++; const v1 = i; i++;
+        while (i < e && b[i] !== q) i++;
+        if (i >= e) { cut = true; break; } // 잘린 태그: 닫는 따옴표가 없으면 빠져나온다
+        const v1 = i; i++;
         if (nl === 2 && b[n0] === 118) {
           let v = 0; for (let k = v0; k < v1; k++) v = v * 10 + b[k] - 48;
           const d = b[n0 + 1]; if (d === 49) a = v; else if (d === 50) bb = v; else if (d === 51) cc = v;
@@ -88,6 +97,7 @@ export function parseMesh(b, s, e) {
           else { const str = dec.decode(b.subarray(v0, v1)); st = decodePaint(str); raw.set(nt, str); }
         }
       }
+      if (cut) { raw.delete(nt); continue; } // 반쯤 읽힌 삼각형은 넣지 않는다
       if (nt * 3 + 3 > idx.length) { const t = new Uint32Array(idx.length * 2); t.set(idx); idx = t; const p2 = new Uint8Array(paint.length * 2); p2.set(paint); paint = p2; }
       idx[nt * 3] = a; idx[nt * 3 + 1] = bb; idx[nt * 3 + 2] = cc; paint[nt] = st; nt++;
       continue;
@@ -102,7 +112,8 @@ export function parseModel(b, withBuild) {
   const objs = []; let i = 0;
   while ((i = find(b, OBJ, i)) >= 0) {
     if (b[i + 7] > 32 && b[i + 7] !== 62) { i += 7; continue; }
-    let te = i; while (b[te] !== 62) te++;
+    let te = i; while (te < b.length && b[te] !== 62) te++;
+    if (te >= b.length) break; // '>' 없이 끝난 잘린 파일: 더 읽을 태그가 없다
     const tag = dec.decode(b.subarray(i, te + 1));
     const selfClose = b[te - 1] === 47;
     let end = selfClose ? te + 1 : find(b, OBJE, te);
