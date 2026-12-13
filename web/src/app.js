@@ -546,12 +546,19 @@ function fillAt(hit) {
 // ---------------- 조각 붓 ----------------
 function ensureVT(M) { if (!M.vt) M.vt = vertTris(M.idx, M.pos.length / 3); return M.vt; }
 const sculpt = { on: false, M: null, old: new Map(), tris: new Set(), last: null };
+// 이번 프레임에 지나온 거리를 붓 반경의 절반씩 나눠 몇 번 조각할지 (한 프레임에 최대 48번)
+const sculptSteps = (dist, r) => Math.min(48, Math.max(1, Math.ceil(dist / (r * 0.5)))); // SCULPTSTEPS
 function sculptDab(hit) {
   const obj = hit.object, M = obj.userData.M, inv = obj.matrixWorld.clone().invert();
   const cl = hit.point.clone().applyMatrix4(inv), sc = localScale(obj), r = S.sc / 2 / sc;
   if (sculpt.last && sculpt.last.distanceTo(cl) < r * 0.2) return;
-  sculpt.last = cl.clone();
+  const prev = sculpt.last; sculpt.last = cl.clone();
   const camL = camera.position.clone().applyMatrix4(inv);
+  // 프레임당 한 번만 레이캐스트하므로, 앞 점에서 이 점까지 붓 반경의 절반 간격으로 이어 조각해 자국이 끊기지 않게 한다
+  const n = prev ? sculptSteps(prev.distanceTo(cl), r) : 1;
+  for (let i = 1; i <= n; i++) sculptAt(M, obj, prev ? prev.clone().lerp(cl, i / n) : cl, r, camL);
+}
+function sculptAt(M, obj, cl, r, camL) {
   const tris = brushTris(M, obj, cl, r, camL); if (!tris.length) return;
   const vt = ensureVT(M), P = M.pos, I = M.idx, verts = new Set();
   for (const t of tris) for (let k = 0; k < 3; k++) verts.add(I[t * 3 + k]);
@@ -600,7 +607,41 @@ function isToolPointer(e) {
   if (e.pointerType === 'pen') return true;
   return !S.penOnly; // 손가락
 }
+// ---------------- 포인터 레이캐스트 스로틀 ----------------
+// S펜·애플펜슬은 pointermove 를 초당 120번 넘게 보낸다. 그때마다 pick()(BVH 레이캐스트)을 돌리면
+// 한 프레임에 교차 검사가 여러 번 겹쳐 획이 끊기고 발열도 커진다. 마지막 이벤트만 남겨 두고
+// requestAnimationFrame 콜백에서 프레임당 한 번만 레이캐스트한다. 중간 좌표는 버리지 않고
+// dab()·sculptDab() 이 앞 점에서 이 점까지 이어 칠하므로 자국이 빠지지 않는다.
+// pointerdown·pointerup 에서는 밀린 좌표를 먼저 비워 획의 시작점과 끝점이 빠지지 않게 한다.
+/*PTTHROTTLE-BEGIN*/
+const ptThrottle = { ev: null, queued: false, token: 0 };
+const nextFrame = fn => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
+function queuePointer(ev) {
+  ptThrottle.ev = ev;
+  if (ptThrottle.queued) return;
+  ptThrottle.queued = true;
+  const t = ++ptThrottle.token;
+  nextFrame(() => flushPointer(t));
+}
+function flushPointer(t) {
+  if (t !== ptThrottle.token) return; // 그사이 즉시 처리됐으면 버린다
+  ptThrottle.queued = false;
+  const ev = ptThrottle.ev; ptThrottle.ev = null;
+  if (ev) onPointerMove(ev);
+}
+function flushPointerNow() {
+  if (!ptThrottle.queued && !ptThrottle.ev) return false;
+  ptThrottle.token++; // 대기 중인 rAF 는 무효
+  ptThrottle.queued = false;
+  const ev = ptThrottle.ev; ptThrottle.ev = null;
+  if (!ev) return false;
+  onPointerMove(ev);
+  return true;
+}
+/*PTTHROTTLE-END*/
+
 view.addEventListener('pointerdown', e => {
+  flushPointerNow(); // 밀린 좌표를 먼저 칠해 획 시작점이 빠지지 않게
   if (!S.meshes.length || e.target !== renderer.domElement && !e.target.closest('canvas')) return;
   pointers.set(e.pointerId, e.pointerType);
   if (e.pointerType === 'pen' && !S.penOnly && !S._penSeen) { S._penSeen = true; S.penOnly = true; $('cPen').checked = true; applyControlMode(); savePrefs(); toast((IOS ? '애플펜슬' : 'S펜') + '을 감지했어요. 이제 펜으로 칠하고 손가락으로 돌려 보세요.', 3500); }
@@ -625,10 +666,9 @@ view.addEventListener('pointerdown', e => {
   }
   else if (S.tool === 'sculpt') { sculpt.on = true; sculpt.M = h.object.userData.M; sculpt.old = new Map(); sculpt.tris = new Set(); sculptDab(h); }
 }, true);
-view.addEventListener('pointermove', e => {
+function onPointerMove(e) {
   if (!S.meshes.length || S.tool === 'view') { ring.visible = false; return; }
   if (pointers.size > 1) return;
-  const coalesced = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
   const h = pick(e);
   if (h) {
     const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : new THREE.Vector3(0, 0, 1);
@@ -638,11 +678,12 @@ view.addEventListener('pointermove', e => {
   } else ring.visible = false;
   need = true;
   if (active !== e.pointerId || !h) return;
-  if (S.tool === 'brush') {
-    for (const ce of coalesced.length > 1 ? coalesced.slice(-4) : [e]) { const hh = ce === e ? h : pick(ce); if (hh) prevDab = dab(hh, prevDab); }
-  } else if (S.tool === 'sculpt') sculptDab(h);
-}, true);
+  if (S.tool === 'brush') prevDab = dab(h, prevDab);
+  else if (S.tool === 'sculpt') sculptDab(h);
+}
+view.addEventListener('pointermove', queuePointer, true);
 function up(e) {
+  flushPointerNow(); // 손을 떼기 전 마지막 좌표까지 칠한다
   pointers.delete(e.pointerId);
   if (active === e.pointerId) { endStroke(); endSculpt(); active = null; prevDab = null; }
   // 회전 모드에서 짧게 누르면 선택
