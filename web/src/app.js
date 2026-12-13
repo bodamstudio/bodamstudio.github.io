@@ -88,19 +88,57 @@ function palLin(slot) {
 // ---------------- 렌더용 지오메트리 ----------------
 const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.62, metalness: 0.0 });
 const ghostMat = new THREE.MeshStandardMaterial({ color: 0x88aadd, transparent: true, opacity: 0.25, depthWrite: false });
-function buildGeo(M) {
-  const nt = M.idx.length / 3, p = new Float32Array(nt * 9), col = new Uint8Array(nt * 9);
-  for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) { const v = M.idx[t * 3 + k]; p[t * 9 + k * 3] = M.pos[v * 3]; p[t * 9 + k * 3 + 1] = M.pos[v * 3 + 1]; p[t * 9 + k * 3 + 2] = M.pos[v * 3 + 2]; }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(p, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
-  if (M.geo) { M.geo.boundsTree = null; M.geo.dispose(); }
-  M.geo = g; recolor(M);
-  g.computeBoundingBox(); g.computeBoundingSphere();
-  g.boundsTree = new MeshBVH(g, { indirect: true });
-  M.adj = null; M.vt = null; M.nrm = null;
-  for (const o of M.objs) o.geometry = g;
+/*GEO-BEGIN*/
+// 화면용 지오메트리는 면마다 색이 달라 정점을 공유하지 않는다(비인덱스).
+// M.pos(정점 배열)를 삼각형 순서대로 펼쳐 담되, 이미 있는 배열은 크기가 같으면 그대로 다시 쓴다.
+function fillPos(p, pos, idx) {
+  for (let t = 0, n = idx.length, o = 0; t < n; t++, o += 3) {
+    const v = idx[t] * 3;
+    p[o] = pos[v]; p[o + 1] = pos[v + 1]; p[o + 2] = pos[v + 2];
+  }
+  return p;
 }
+// 삼각형 구성이 그대로인 작업(회전·크기·반전·되돌리기)이면 버퍼와 BVH 를 새로 만들지 않고 다시 쓴다.
+function geoKeepable(M, nt) {
+  const g = M.geo;
+  return !!(g && g.boundsTree && g.attributes.position && g.attributes.color
+    && g.attributes.position.array.length === nt * 9 && g.attributes.color.array.length === nt * 9);
+}
+// 예전 지오메트리를 먼저 놓아 준다. dispose() 로 GPU 버퍼를 바로 돌려주고, BVH·정점 배열 참조도 끊는다.
+function dropGeo(M) {
+  const g = M.geo; if (!g) return g;
+  g.boundsTree = null;
+  for (const o of M.objs) if (o.geometry === g) o.geometry = null;
+  M.geo = null;
+  g.dispose();
+  return g;
+}
+function buildGeo(M, keepTopology) {
+  const nt = M.idx.length / 3;
+  let g;
+  if (keepTopology && geoKeepable(M, nt)) {
+    // 같은 삼각형 수·순서: 정점 배열만 다시 채우고 BVH 는 refit (수백 MB 재할당·재구축을 피한다)
+    g = M.geo;
+    const pa = g.attributes.position;
+    fillPos(pa.array, M.pos, M.idx);
+    pa.clearUpdateRanges(); pa.needsUpdate = true;
+  } else {
+    dropGeo(M);   // 새 배열을 만들기 전에 예전 지오메트리(버퍼·BVH)를 먼저 놓는다 → 순간 최대 메모리를 줄인다
+    const pa = new THREE.BufferAttribute(new Float32Array(nt * 9), 3);
+    fillPos(pa.array, M.pos, M.idx);
+    g = new THREE.BufferGeometry();
+    g.setAttribute('position', pa);
+    g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(nt * 9), 3, true));
+    M.geo = g;
+    for (const o of M.objs) o.geometry = g;
+  }
+  recolor(M);
+  g.computeBoundingBox(); g.computeBoundingSphere();
+  if (g.boundsTree) g.boundsTree.refit(); else g.boundsTree = new MeshBVH(g, { indirect: true });
+  M.adj = null; M.vt = null; M.nrm = null;
+  need = true;
+}
+/*GEO-END*/
 function recolor(M, list) {
   const c = M.geo.attributes.color, a = c.array, base = M.ext || 1;
   const put = t => { const s = M.paint[t] || base, v = palLin(s); for (let k = 0; k < 3; k++) { a[t * 9 + k * 3] = v[0]; a[t * 9 + k * 3 + 1] = v[1]; a[t * 9 + k * 3 + 2] = v[2]; } };
@@ -286,8 +324,15 @@ function parseModelSettings(t) {
   return out;
 }
 function disposeAll() {
-  for (const M of S.meshes) { for (const o of M.objs) scene.remove(o); if (M.geo) { M.geo.boundsTree = null; M.geo.dispose(); } }
+  // 이전 프로젝트의 되돌리기 사본(지오메트리 통째)을 먼저 놓아, 새 파일을 읽는 동안 메모리가 겹치지 않게 한다
+  S.undo = []; S.redo = [];
+  for (const M of S.meshes) {
+    for (const o of M.objs) { scene.remove(o); if (o.geometry === M.geo) o.geometry = null; }
+    M.objs = [];
+    dropGeo(M);
+  }
   S.meshes = []; S.sel = null; selBox.visible = false; cutPlane.visible = false;
+  updateUndo();
 }
 
 // ---------------- 선택·보기 ----------------
@@ -426,7 +471,29 @@ function renderSlots() {
 }
 
 // ---------------- 실행취소 ----------------
-function pushUndo(u) { bump(); S.undo.push(u); if (S.undo.length > 60) S.undo.shift(); let g = 0; for (let i = S.undo.length - 1; i >= 0; i--) if (S.undo[i].type === 'geom' && ++g > 6) { S.undo.splice(0, i + 1); break; } S.redo = []; updateUndo(); }
+// 되돌리기 한 칸이 붙드는 메모리(지오메트리 사본·좌표 배열). 큰 모델을 여러 번 고치면 이게 제일 크게 늘므로 상한을 둔다.
+/*UNDO-BEGIN*/
+const UNDO_BYTES = 192 * 1024 * 1024;
+function undoBytes(u) {
+  let n = 0; const add = a => { if (a && a.byteLength) n += a.byteLength; };
+  if (u.type === 'geom') { for (const s of [u.before, u.after]) if (s) { add(s.pos); add(s.idx); add(s.paint); } }
+  else if (u.type === 'verts' || u.type === 'paint') { add(u.old); add(u.nw); add(u.tris); }
+  else if (u.type === 'fn') { add(u.old); add(u.nw); add(u.tris); n += u.bytes || 0; }
+  return n;
+}
+function pushUndo(u) {
+  bump(); S.undo.push(u); if (S.undo.length > 60) S.undo.shift();
+  let g = 0, bytes = 0, cut = -1;
+  for (let i = S.undo.length - 1; i >= 0; i--) {
+    const it = S.undo[i];
+    bytes += undoBytes(it);
+    if (it.type === 'geom' || (it.type === 'fn' && it.bytes)) { if (++g > 6) { cut = i; break; } }
+    if (bytes > UNDO_BYTES && i < S.undo.length - 1) { cut = i; break; }
+  }
+  if (cut >= 0) S.undo.splice(0, cut + 1);
+  S.redo = []; updateUndo();
+}
+/*UNDO-END*/
 function updateUndo() { $('bUndo').disabled = !S.undo.length; $('bRedo').disabled = !S.redo.length; }
 function applyU(u, back) {
   const M = u.M;
@@ -441,7 +508,7 @@ function applyU(u, back) {
     refreshPositions(M, u.tris); M.geo.boundsTree.refit(); M.geo.computeBoundingBox(); M.geo.computeBoundingSphere(); M.nrm = null;
   } else if (u.type === 'geom') {
     const s = back ? u.before : u.after;
-    M.pos = s.pos; M.idx = s.idx; M.paint = s.paint; M.raw = new Map(s.raw); buildGeo(M);
+    M.pos = s.pos; M.idx = s.idx; M.paint = s.paint; M.raw = new Map(s.raw); buildGeo(M, u.keep);
   }
   M.dirty = true;
   if (S.sel === M) select(M); renderInfo();
@@ -710,12 +777,14 @@ $('bHeight').onclick = () => {
 };
 $('bAll').onclick = () => { const M = S.sel; if (!M) return toast('먼저 객체를 선택하세요'); const all = []; for (let t = 0; t < M.idx.length / 3; t++) all.push(t); beginStroke(M); paintTris(M, all, S.slot); endStroke('전체 칠하기'); };
 
-function geomCommit(M, r, label) {
-  const before = { pos: M.pos, idx: M.idx, paint: M.paint, raw: new Map(M.raw) };
+function geomCommit(M, r, label, keepTopology) {
+  // before.raw 는 이 줄 다음부터 쓰이지 않는 지도라 그대로 참조만 둔다(통째 복사하지 않음).
+  // after.raw 는 커밋 뒤 칠하기가 같은 지도를 고칠 수 있어 복사해 둔다.
+  const before = { pos: M.pos, idx: M.idx, paint: M.paint, raw: M.raw };
   M.pos = r.pos; M.idx = r.idx; M.paint = r.paint; M.raw = r.raw || new Map(); M.dirty = true;
   if ($('cGround').checked && r.ground !== false) groundMesh(M);
-  buildGeo(M);
-  pushUndo({ type: 'geom', M, before, after: { pos: M.pos, idx: M.idx, paint: M.paint, raw: new Map(M.raw) }, label });
+  buildGeo(M, keepTopology);
+  pushUndo({ type: 'geom', M, before, after: { pos: M.pos, idx: M.idx, paint: M.paint, raw: new Map(M.raw) }, label, keep: !!keepTopology });
   select(M); if (!$('p-shape').hidden) updateCutPlane();
 }
 // 원래 삼각형 칠 정보(분할 문자열)는 가장 넓은 색으로 바꿔 둠
@@ -748,7 +817,7 @@ function applyWorldLinear(M, A, label) {
   }
   let idx = M.idx;
   if (A.determinant() < 0) { idx = M.idx.slice(); for (let t = 0; t < idx.length; t += 3) { const s = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = s; } }
-  geomCommit(M, { pos: np, idx, paint: M.paint.slice(), raw: new Map(M.raw) }, label);
+  geomCommit(M, { pos: np, idx, paint: M.paint.slice(), raw: new Map(M.raw) }, label, true);   // 삼각형 순서 그대로 → 버퍼·BVH 재사용
 }
 function groundMesh(M) {
   const T = M.inst[0].T, p = M.pos; let mz = Infinity;
@@ -1404,7 +1473,7 @@ $('bMerge').onclick = async () => {
     removeB();
     geomCommit(A, r, '합치기');
     const g = S.undo.pop();
-    pushUndo({ type: 'fn', M: A, label: '합치기', undo: () => { applyU(g, true); restoreB(); renderInfo(); }, redo: () => { applyU(g, false); removeB(); renderInfo(); } });
+    pushUndo({ type: 'fn', M: A, label: '합치기', bytes: undoBytes(g), undo: () => { applyU(g, true); restoreB(); renderInfo(); }, redo: () => { applyU(g, false); removeB(); renderInfo(); } });
     renderInfo(); renderMergeSel(); toast('합쳤어요', 2000);
   } catch (e) { busy(0); console.error(e); toast(e.message || String(e), 4500); }
   finally { [a, b, R].forEach(o => { try { o && o.delete(); } catch (er) {} }); }
@@ -1713,10 +1782,70 @@ const PROV = {
   claude: { name: 'Claude', ph: 'sk-ant-...', re: /^sk-ant-/, site: 'console.anthropic.com → API Keys', note: 'Claude 유료 구독과 API 요금은 따로예요. Anthropic 콘솔에 크레딧이 있어야 해요.',
     models: [['claude-sonnet-5-5', 'Claude Sonnet 5.5 (추천)'], ['claude-opus-5-5', 'Claude Opus 5.5 (더 정확·비쌈)'], ['claude-haiku-5-5', 'Claude Haiku 5.5 (빠름·저렴)']] }
 };
-const AIC = (() => { let c = {}; try { c = JSON.parse(localStorage.getItem('bodam-ai') || '{}'); } catch (e) {} c.keys = c.keys || {}; c.models = c.models || {};
-  try { const old = localStorage.getItem('bodam-ai-key'); if (old && !c.keys.claude) { c.keys.claude = old; c.models.claude = localStorage.getItem('bodam-ai-model') || 'claude-sonnet-5-5'; c.use = c.use || 'claude'; localStorage.removeItem('bodam-ai-key'); localStorage.removeItem('bodam-ai-model'); } } catch (e) {}
-  c.use = c.use || ''; return c; })();
-const aiSaveCfg = () => { try { localStorage.setItem('bodam-ai', JSON.stringify(AIC)); } catch (e) {} };
+// ---- AI 키 보관 ----
+// 정적 웹앱이라 키를 서버에 맡길 수 없다. 그래서 기본은 '이번 실행에만'(sessionStorage) 두고,
+// 설정에서 '이 기기에 기억하기'를 켰을 때만 localStorage 에 남긴다.
+// 브라우저 저장소는 같은 사이트 스크립트가 읽을 수 있으므로, 무엇을 오래 둘지는 사용자가 정한다.
+/*AISTORE-BEGIN*/
+const AI_KEY = 'bodam-ai', AI_REMEMBER = 'bodam-ai-remember', AI_LEGACY = ['bodam-ai-key', 'bodam-ai-model'];
+const aiStoreRemember = ls => { try { return ls.getItem(AI_REMEMBER) === '1'; } catch (e) { return false; } };
+const aiStoreRead = (st, key) => { try { return JSON.parse(st.getItem(key) || 'null'); } catch (e) { return null; } };
+// 사생활 보호 모드 등으로 저장소를 못 쓰면 이번 실행 메모리에만 둔다
+function aiStoreSafe(get) {
+  try { const st = get(); const k = '__bodam-ai'; st.setItem(k, '1'); if (st.getItem(k) !== '1') return null; st.removeItem(k); return st; } catch (e) { return null; }
+}
+function aiStoreMemory() { const m = new Map(); return { getItem: k => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k) }; }
+function aiStoreLoad(ls, ss) {
+  const rem = aiStoreRemember(ls);
+  let c = (rem ? aiStoreRead(ls, AI_KEY) : aiStoreRead(ss, AI_KEY)) || {};
+  if (!rem) {
+    // 예전 버전은 키를 localStorage 에 그대로 두었다 → 이번 실행 저장소로 옮기고 기기에는 남기지 않는다
+    const old = aiStoreRead(ls, AI_KEY);
+    if (old) {
+      if (!c.keys || !Object.keys(c.keys).length) { c = old; try { ss.setItem(AI_KEY, JSON.stringify(c)); } catch (e) {} }
+      try { ls.removeItem(AI_KEY); } catch (e) {}
+      c.moved = true;
+    }
+    // 더 예전 한 칸짜리 저장(bodam-ai-key)도 같이 옮긴다
+    try {
+      const one = ls.getItem(AI_LEGACY[0]);
+      if (one) {
+        c.keys = c.keys || {}; c.models = c.models || {};
+        if (!c.keys.claude) { c.keys.claude = one; c.models.claude = ls.getItem(AI_LEGACY[1]) || 'claude-sonnet-5-5'; c.use = c.use || 'claude'; }
+        AI_LEGACY.forEach(k => ls.removeItem(k));
+        try { ss.setItem(AI_KEY, JSON.stringify(c)); } catch (e) {}
+        c.moved = true;
+      }
+    } catch (e) {}
+  }
+  c.keys = c.keys || {}; c.models = c.models || {}; c.use = c.use || '';
+  return c;
+}
+function aiStoreSave(ls, ss, c) {
+  const s = JSON.stringify(c);
+  try {
+    if (aiStoreRemember(ls)) { ls.setItem(AI_KEY, s); ss.removeItem(AI_KEY); }
+    else { ss.setItem(AI_KEY, s); ls.removeItem(AI_KEY); }
+  } catch (e) {}
+}
+function aiStoreSetRemember(ls, ss, c, on) {
+  try { if (on) ls.setItem(AI_REMEMBER, '1'); else ls.removeItem(AI_REMEMBER); } catch (e) {}
+  aiStoreSave(ls, ss, c);
+}
+// 키를 지운다: 두 저장소에 있는 사본을 한 번에 지운다(메모리의 AIC 는 호출한 쪽에서 비운다)
+function aiStoreClear(ls, ss) {
+  for (const st of [ls, ss]) for (const k of [AI_KEY].concat(AI_LEGACY)) { try { st.removeItem(k); } catch (e) {} }
+}
+/*AISTORE-END*/
+const AI_LS = aiStoreSafe(() => window.localStorage) || aiStoreMemory();
+const AI_SS = aiStoreSafe(() => window.sessionStorage) || aiStoreMemory();
+const AIC = aiStoreLoad(AI_LS, AI_SS);
+const aiSaveCfg = () => aiStoreSave(AI_LS, AI_SS, AIC);
+// 예전에 기기에 남아 있던 키를 이번 실행 저장소로 옮긴 경우 한 번만 알려 준다
+if (AIC.moved) {
+  delete AIC.moved;
+  setTimeout(() => toast('AI 키를 기기에 남기지 않도록 이번 실행 저장소로 옮겼어요. 다음에도 쓰려면 설정 → AI 연결에서 ‘이 기기에 기억하기’를 켜세요.', 7000), 1500);
+}
 let aiEdit = AIC.use || 'gemini';
 const aiModelOf = p => AIC.models[p] || PROV[p].models[0][0];
 // ChatGPT 계정 로그인(앱 전용): 토큰은 앱(Java)만 갖고, 웹은 상태만 봄
@@ -1746,7 +1875,8 @@ if (GPT.signedIn && !(AIC.gptModels && AIC.gptModels.length)) setTimeout(() => A
 const aiKey = () => AIC.use === 'chatgpt' ? (GPT.signedIn ? 'login' : '') : AIC.use ? AIC.keys[AIC.use] || '' : '';
 function aiStateUI() {
   const P = PROV[aiEdit], k = AIC.keys[aiEdit];
-  $('aiKey').placeholder = k ? '저장됨 (' + k.slice(0, 8) + '…) — 바꾸려면 새 키 입력' : P.ph;
+  // 키 글자는 화면에 보여 주지 않는다(앞 몇 자도 남기지 않음). 바꾸려면 새 키를 넣게 한다.
+  $('aiKey').placeholder = k ? '저장됨 — 바꾸려면 새 키 입력' : P.ph;
   $('aiProvHint').textContent = '키 만드는 곳: ' + P.site + '. ' + P.note;
   const sel = $('aiModel'), cur = aiModelOf(aiEdit); sel.innerHTML = '';
   for (const [v, t] of P.models) sel.add(new Option(t, v));
@@ -1773,7 +1903,32 @@ function aiStateUI() {
   $('bAiDel').disabled = !k;
   if ($('apAINoKey')) $('apAINoKey').hidden = !!u;
   if ($('apAIWho')) $('apAIWho').textContent = u ? (AIC.use === 'chatgpt' ? 'ChatGPT 계정 · ' + (AIC.models.chatgpt || '') : PROV[AIC.use].name + ' · ' + aiModelOf(AIC.use)) : '';
+  shAiStore();
 }
+// 키를 이 기기에 남길지 안내·토글 (기본은 이번 실행에만)
+function shAiStore() {
+  const on = aiStoreRemember(AI_LS);
+  $('aiRemember').checked = on;
+  $('aiStoreHint').textContent = on
+    ? '키를 이 기기에 저장해 다음에도 씁니다. 다른 사람과 쓰는 기기라면 끄세요.'
+    : '키는 이번 실행에만 두고, 앱·탭을 닫으면 지웁니다. 다음에도 쓰려면 위를 켜세요.';
+}
+$('aiRemember').onchange = e => {
+  aiStoreSetRemember(AI_LS, AI_SS, AIC, e.target.checked); shAiStore();
+  toast(e.target.checked ? '키를 이 기기에 저장할게요' : '키를 이번 실행에만 둘게요 (닫으면 지워짐)', 2600);
+};
+$('bAiWipe').onclick = () => {
+  const b = $('bAiWipe');
+  if (b.dataset.sure !== '1') {
+    b.dataset.sure = '1'; b.textContent = '정말 모두 지울까요?';
+    setTimeout(() => { if (b.dataset.sure === '1') { b.dataset.sure = ''; b.textContent = 'AI 키 모두 지우기'; } }, 4000);
+    return;
+  }
+  b.dataset.sure = ''; b.textContent = 'AI 키 모두 지우기';
+  AIC.keys = {}; AIC.gptModels = []; if (AIC.use !== 'chatgpt') AIC.use = '';
+  aiStoreClear(AI_LS, AI_SS); aiSaveCfg(); aiStateUI();
+  toast('이 기기에 있던 AI 키를 모두 지웠어요. 쓰려면 새 키를 넣어 주세요', 3200);
+};
 $('segAiProv').onclick = e => { const b = e.target.closest('button'); if (!b) return; aiEdit = b.dataset.v; $('aiKey').value = ''; aiStateUI(); };
 $('aiModel').onchange = () => { $('aiModelX').hidden = $('aiModel').value !== '__custom'; if (!$('aiModelX').hidden) $('aiModelX').focus(); };
 $('bAiSave').onclick = () => {
@@ -1782,7 +1937,7 @@ $('bAiSave').onclick = () => {
   if (!k && !AIC.keys[aiEdit]) return toast(P.name + ' API 키를 넣어 주세요', 2500);
   let m = $('aiModel').value; if (m === '__custom') { m = $('aiModelX').value.trim(); if (!m) return toast('모델 이름을 적어 주세요', 2500); }
   if (k) AIC.keys[aiEdit] = k; AIC.models[aiEdit] = m; AIC.use = aiEdit; aiSaveCfg(); $('aiKey').value = ''; aiStateUI();
-  toast(P.name + '를 연결했어요 (키는 이 기기에만 저장)', 2400);
+  toast(P.name + '를 연결했어요 (' + (aiStoreRemember(AI_LS) ? '이 기기에 저장' : '이번 실행에만') + ')', 2400);
 };
 $('bGptLogin').onclick = () => { if (!GPTOK) return; busy(1, '브라우저에서 ChatGPT 로그인을 마치고 돌아오세요…', 0.3); APP.gptLogin(); };
 $('busy').addEventListener('click', () => { if (GPTOK && $('busyT').textContent.startsWith('브라우저에서 ChatGPT')) { APP.gptCancel(); busy(0); } });
@@ -1790,7 +1945,7 @@ $('bGptOut').onclick = () => { APP.gptLogout(); gptRefresh(); aiStateUI(); toast
 $('bGptUse').onclick = () => { AIC.use = 'chatgpt'; aiSaveCfg(); aiStateUI(); toast('ChatGPT 계정으로 쓸게요', 1800); };
 $('gptModel').onchange = () => { const m = $('gptModel').value; if (!m) return; AIC.models.chatgpt = m; APP.gptSetModel(m); aiSaveCfg(); aiStateUI(); };
 $('bAiUse').onclick = () => { if (!AIC.keys[aiEdit]) return; AIC.use = aiEdit; aiSaveCfg(); aiStateUI(); toast(PROV[aiEdit].name + '로 바꿨어요', 1800); };
-$('bAiDel').onclick = () => { delete AIC.keys[aiEdit]; if (AIC.use === aiEdit) AIC.use = Object.keys(AIC.keys).find(p => AIC.keys[p]) || ''; aiSaveCfg(); aiStateUI(); toast(PROV[aiEdit].name + ' 키를 지웠어요', 1800); };
+$('bAiDel').onclick = () => { delete AIC.keys[aiEdit]; if (AIC.use === aiEdit) AIC.use = Object.keys(AIC.keys).find(p => AIC.keys[p]) || ''; aiStoreClear(AI_LS, AI_SS); aiSaveCfg(); aiStateUI(); toast(PROV[aiEdit].name + ' 키를 지웠어요', 1800); };
 // 세 AI 공통 호출: 이미지(JPEG base64 배열) + 글 → 답 글
 async function callAI(images, text) {
   if (AIC.use === 'chatgpt') {

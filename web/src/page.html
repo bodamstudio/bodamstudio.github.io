@@ -570,7 +570,7 @@ input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;b
     </div>
     <div class="group">
       <div class="row"><span>AI 연결 (선택)</span><b id="aiState">연결 안 됨</b></div>
-      <p class="hint" style="margin:6px 0">‘자동 칠하기 → 어시스턴트’에 쓰여요. 쓸 AI를 고르고 그 회사에서 만든 API 키를 넣으세요. 키는 이 기기에만 저장되고, 사용 요금은 각 회사 계정으로 나가요.</p>
+      <p class="hint" style="margin:6px 0">‘자동 칠하기 → 어시스턴트’에 쓰여요. 쓸 AI를 고르고 그 회사에서 만든 API 키를 넣으세요. 키는 이 기기에서만 쓰이고(요청은 각 회사로 바로 갑니다), 사용 요금은 각 회사 계정으로 나가요. 기본은 이번 실행에만 두고, 다음에도 쓰려면 아래 ‘이 기기에 기억하기’를 켜세요.</p>
       <div class="seg" id="segAiProv"><button data-v="openai">ChatGPT</button><button data-v="gemini">Gemini</button><button data-v="claude">Claude</button></div>
       <div id="gptBox" hidden style="border:1px solid var(--line);border-radius:14px;padding:10px 12px;margin:8px 0">
         <div class="row" style="padding:2px 0"><span>ChatGPT 계정으로 쓰기 <small style="color:var(--mut)">Plus·Pro</small></span><b id="gptState">로그인 안 됨</b></div>
@@ -583,6 +583,9 @@ input.hue::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;b
       <div class="grid3" style="margin-top:8px"><div style="grid-column:span 2"><select id="aiModel"></select></div><button class="btn sm" id="bAiSave">저장</button></div>
       <input type="text" id="aiModelX" placeholder="모델 이름 직접 입력 (예: gpt-6.2-sol)" autocomplete="off" style="text-align:left;margin-top:8px" hidden>
       <div class="row2"><button class="btn sm" id="bAiUse">이 AI로 쓰기</button><button class="btn sm" id="bAiDel">이 AI 키 지우기</button></div>
+      <div class="row" style="padding:6px 0"><span>이 기기에 기억하기 <small style="color:var(--mut)">끄면 닫을 때 지워요</small></span><input type="checkbox" id="aiRemember" class="sw2" aria-label="이 기기에 기억하기"></div>
+      <p class="hint" id="aiStoreHint" style="margin:0 0 8px"></p>
+      <button class="btn sm" id="bAiWipe" style="width:100%">AI 키 모두 지우기</button>
     </div>
     <div class="group">
       <div class="row"><span>화면</span></div>
