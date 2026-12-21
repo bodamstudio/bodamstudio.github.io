@@ -371,12 +371,18 @@ export function parseSTL(buf) {
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
   const n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
   const tris = [];
-  if (buf.byteLength === 84 + n * 50) {
+  // 바이너리 판별: 크기가 딱 맞거나, 뒤에 조금 덧붙은 경우(일부 프로그램)도 허용. 머리글이 solid 여도 facet 글자가 없으면 바이너리
+  const need = 84 + n * 50, headTxt = dec.decode(u8.subarray(0, Math.min(u8.length, 1024)));
+  const looksAscii = /^\s*solid/i.test(headTxt) && /facet|vertex/i.test(headTxt);
+  const isBin = n > 0 && buf.byteLength >= need && (buf.byteLength === need || (buf.byteLength - need < 4096 && !looksAscii));
+  if (isBin) {
     for (let i = 0; i < n; i++) { const o = 84 + i * 50 + 12; for (let k = 0; k < 9; k++) tris.push(dv.getFloat32(o + k * 4, true)); }
   } else {
     const s = dec.decode(u8); const re = /vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/g; let m;
     while ((m = re.exec(s))) tris.push(+m[1], +m[2], +m[3]);
   }
+  // 숫자가 아닌 꼭짓점(NaN·무한대)이 있는 삼각형은 버림
+  for (let t = tris.length - 9; t >= 0; t -= 9) { let ok = true; for (let k = 0; k < 9; k++) if (!isFinite(tris[t + k])) { ok = false; break; } if (!ok) tris.splice(t, 9); }
   const map = new Map(), pos = [], idx = [];
   for (let i = 0; i < tris.length; i += 3) {
     const k = Math.round(tris[i] * 1e4) + ',' + Math.round(tris[i + 1] * 1e4) + ',' + Math.round(tris[i + 2] * 1e4);

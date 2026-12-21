@@ -162,13 +162,30 @@ view.addEventListener('drop', e => { e.preventDefault(); view.classList.remove('
 $('bCloudOpen').onclick = () => showTab('cloud');
 $('bSample').onclick = () => openMeshAsProject(samplePebble(), '연습용 모델');
 
+// 이름에 확장자가 없거나 틀려도(메신저·파일 앱에서 받은 파일) 내용을 보고 종류를 알아냄
+async function sniffKind(f, low) {
+  const ext = (low.match(/\.(stl|obj|glb|gltf|3mf|zip)$/) || [])[1];
+  if (ext) return ext === 'zip' ? '3mf' : ext;
+  const size = f.size, head = new Uint8Array(await f.slice(0, 1024).arrayBuffer());
+  if (head[0] === 0x50 && head[1] === 0x4b) return '3mf';
+  if (head[0] === 0x67 && head[1] === 0x6c && head[2] === 0x54 && head[3] === 0x46) return 'glb';
+  if (size >= 84) { const n = new DataView(head.buffer).getUint32(80, true); if (n > 0 && size >= 84 + n * 50 && size - (84 + n * 50) < 4096) return 'stl'; }
+  const txt = new TextDecoder().decode(head);
+  if (/^\s*solid/i.test(txt) && /facet|vertex/i.test(txt)) return 'stl';
+  if (/^\s*(v|vn|vt|f|o|g|mtllib|usemtl)\s/m.test(txt) && /^\s*v\s/m.test(txt)) return 'obj';
+  if (/^\s*\{/.test(txt) && /"asset"/.test(txt)) return 'gltf';
+  return '';
+}
 async function openFile(f) {
-  const nm = f.name || 'model', low = nm.toLowerCase();
+  let nm = f.name || 'model', low = nm.toLowerCase();
   try {
+    const kind = await sniffKind(f, low);
+    if (!kind) { toast('3MF, STL, OBJ, GLB 파일만 열 수 있어요', 3500); return; }
+    // 확장자가 없던 파일은 알아낸 종류로 이름을 맞춤 (아래 분기·저장 이름에 쓰임)
+    if (!low.endsWith('.' + kind) && !(kind === '3mf' && low.endsWith('.zip'))) { nm = nm.replace(/^.*[:\/]/, '').replace(/\.[a-z0-9]{1,5}$/i, '') + '.' + kind; low = nm.toLowerCase(); }
     if (low.endsWith('.stl')) { busy(1, 'STL 읽는 중…', 0.2); await frame(); const r = parseSTL(await f.arrayBuffer()); if (!r.idx.length) throw new Error('STL에서 삼각형을 찾지 못했어요'); return openMeshAsProject(r, nm.replace(/\.stl$/i, '')); }
     if (low.endsWith('.glb') || low.endsWith('.gltf')) { const g = await openGLB(f); return openColored(nm.replace(/\.(glb|gltf)$/i, ''), g.soup, g.col, 'y'); }
     if (low.endsWith('.obj')) { busy(1, 'OBJ 읽는 중…', 0.2); await frame(); const r = parseOBJ(await f.text()); if (!r.idx.length) throw new Error('OBJ에서 면을 찾지 못했어요'); if (r.vcol) { const g = objToSoup(r); busy(0); return openColored(nm.replace(/\.obj$/i, ''), g.soup, g.col, 'y'); } return openMeshAsProject(r, nm.replace(/\.obj$/i, '')); }
-    if (!/\.(3mf|zip)$/i.test(low)) { const head = new Uint8Array(await f.slice(0, 4).arrayBuffer()); if (!(head[0] === 0x50 && head[1] === 0x4b)) { toast('3MF, STL, OBJ 파일만 열 수 있어요', 3500); return; } }
     if (low.endsWith('.gcode.3mf')) { toast('슬라이스된 .gcode.3mf 는 편집할 수 없어요. 프로젝트 3MF를 열어 주세요.', 4000); return; }
     await loadZip(f, nm.replace(/\.zip$/i, ''));
   } catch (e) { console.error(e); busy(0); toast('열기 실패: ' + (e.message || e), 5000); }
